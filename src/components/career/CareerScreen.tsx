@@ -338,6 +338,12 @@ export const CareerScreen: React.FC<CareerScreenProps> = ({
               />
             ) : null}
 
+            {/* The Paddock (components/paddock): the team behind the driver, between rounds */}
+            <span className="inline-flex short:hidden">
+              <Button size="sm" variant="ghost" icon={<Icon name="browse" />} onClick={() => window.location.assign("/paddock")}>
+                The Paddock
+              </Button>
+            </span>
             <span className="inline-flex short:hidden">
               <Button
                 size="sm"

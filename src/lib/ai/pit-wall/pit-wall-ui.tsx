@@ -10,6 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { Renderer, type ActionEvent } from "@openuidev/react-lang";
 import { pitWallLibrary } from "./pit-wall-library";
+import { injectCinemaCss, radioChirp } from "./cinema";
 
 export type PitWallOrder =
   | { type: "box"; compound: string; repair: boolean }
@@ -38,8 +39,9 @@ export class PitWallUi {
 
   constructor(
     host: HTMLElement,
-    private readonly handlers: { onOrder: (o: PitWallOrder) => string | null; onAsk: (question: string) => void }
+    private readonly handlers: { onOrder: (o: PitWallOrder) => string | null; onAsk: (question: string) => void; volume?: () => number }
   ) {
+    injectCinemaCss();
     this.el = document.createElement("div");
     Object.assign(this.el.style, { position: "absolute", right: "18px", top: "50%", transform: "translateY(-50%)", zIndex: "42", pointerEvents: "none" });
     this.el.addEventListener("pointerenter", () => {
@@ -58,6 +60,7 @@ export class PitWallUi {
   /** A new question: the panel clears and waits for the first statements */
   begin(question: string) {
     window.clearTimeout(this.hideTimer);
+    radioChirp(this.handlers.volume?.() ?? 0.6);
     this.view = { program: "", streaming: true, source: "", question, done: "", shownAt: performance.now() };
     this.render();
   }
@@ -68,6 +71,7 @@ export class PitWallUi {
   }
 
   finish(program: string, source: "ai" | "game") {
+    if (/Wall\([^)]*"urgent"\)/.test(program.split("\n")[0] ?? "")) radioChirp(this.handlers.volume?.() ?? 0.6, true);
     this.view = { ...this.view, program, streaming: false, source };
     this.render();
     this.armHide();

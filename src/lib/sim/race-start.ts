@@ -65,7 +65,7 @@ const BITE = 0.5;
 /** Throttle that takes the car away on a clutch let out: below it the car's anti-stall keeps it standing */
 const DRIVE_AWAY_THROTTLE = 0.2;
 /** Distance the car may roll on the grid before it counts as a jump start (m): a flick of the clutch does not */
-const JUMP_DISTANCE_M = 0.5;
+export const JUMP_DISTANCE_M = 0.5;
 
 /** Speed (m/s) above which a car that has left its grid spot is driven on: the hold never brakes a moving car */
 const HOLD_BELOW_MS = 1;

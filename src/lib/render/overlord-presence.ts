@@ -289,6 +289,13 @@ export class OverlordPresence {
     this.voice.pump(volume);
   }
 
+  /** A line of its own outside the omens (the briefing's decree, the debrief's verdict), captioned and spoken */
+  announce(line: string, now: number): void {
+    if (!line) return;
+    this.ui?.say(line, now);
+    this.voice.say(line);
+  }
+
   /** The trial is over: its verdict, then its omens go */
   verdict(recorded: RaceRecorded, now: number): void {
     if (!this.plan || !recorded.plan) return;

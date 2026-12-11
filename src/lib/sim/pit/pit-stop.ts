@@ -22,9 +22,9 @@ import { applySpeedLimiter } from "../race-start";
 import { twoDryCompoundRuleSatisfied } from "../race-rules";
 
 /** Over the limit by more than this (km/h) ... */
-const SPEEDING_MARGIN_KMH = 3;
+export const SPEEDING_MARGIN_KMH = 3;
 /** ... for this long (s) in the zone is a speeding call */
-const SPEEDING_S = 0.4;
+export const SPEEDING_S = 0.4;
 /** Stopped means below this (km/h) */
 const STOP_SPEED_KMH = 3.5;
 /** In the box: along the lane and across it, within (m) */

@@ -13,9 +13,9 @@ import type { CSSProperties, ReactNode } from "react";
 import { action, createLibrary, defineAction, defineComponent, useIsStreaming, useTriggerAction, type ActionPlan } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 
-const ACCENT = "#ccff00";
-const TONE: Record<string, string> = { info: "#7dd3fc", good: ACCENT, warn: "#fbbf24", urgent: "#f43f5e" };
-const tone = (t?: string) => TONE[t ?? "info"] ?? TONE.info;
+export const ACCENT = "#ccff00";
+export const TONE: Record<string, string> = { info: "#7dd3fc", good: ACCENT, warn: "#fbbf24", urgent: "#f43f5e" };
+export const tone = (t?: string) => TONE[t ?? "info"] ?? TONE.info;
 const COMPOUND_COLOUR: Record<string, string> = {
   supersoft: "#c084fc",
   soft: "#ef4444",
@@ -25,12 +25,12 @@ const COMPOUND_COLOUR: Record<string, string> = {
   wet: "#3b82f6",
 };
 
-const label: CSSProperties = { font: "700 10px/1 system-ui, sans-serif", letterSpacing: ".12em", textTransform: "uppercase", color: "rgba(244,246,248,.55)" };
-const mono: CSSProperties = { fontVariantNumeric: "tabular-nums", fontFeatureSettings: '"tnum"' };
+export const label: CSSProperties = { font: "700 10px/1 system-ui, sans-serif", letterSpacing: ".12em", textTransform: "uppercase", color: "rgba(244,246,248,.55)" };
+export const mono: CSSProperties = { fontVariantNumeric: "tabular-nums", fontFeatureSettings: '"tnum"' };
 
 // ── Orders a button can give ──
 
-const COMPOUNDS = ["supersoft", "soft", "medium", "hard", "intermediate", "wet"] as const;
+export const COMPOUNDS = ["supersoft", "soft", "medium", "hard", "intermediate", "wet"] as const;
 
 export const BoxAction = defineAction({
   name: "Box",
@@ -287,7 +287,56 @@ export const Plan = defineComponent({
   component: ({ props, renderNode }) => <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{renderNode(props.options)}</div>,
 });
 
-const WallChild = z.union([Headline.ref, Note.ref, Stats.ref, Tyres.ref, Gap.ref, Laps.ref, Plan.ref, Calls.ref]);
+export const Meter = defineComponent({
+  name: "Meter",
+  props: z.object({
+    label: z.string().describe("What it measures: 'Fuel', 'Battery', 'Damage', 'Track limits'"),
+    value: z.number().describe("0 to 100"),
+    caption: z.string().describe("The reading in words: '3.1 kg short of the flag', '2 of 4 strikes'"),
+    tone: z.enum(["info", "good", "warn", "urgent"]).optional(),
+  }),
+  description: "A horizontal gauge, 0-100, with a caption",
+  component: ({ props }) => {
+    const c = tone(props.tone);
+    const v = Math.max(0, Math.min(100, props.value));
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+          <span style={label}>{props.label}</span>
+          <span style={{ ...mono, font: "700 12px system-ui", color: c }}>{props.caption}</span>
+        </div>
+        <div style={{ position: "relative", height: 8, borderRadius: 2, background: "rgba(255,255,255,.08)", overflow: "hidden" }}>
+          <div className="pw-meter-fill" style={{ width: `${v}%`, height: "100%", background: `linear-gradient(90deg, ${c}88, ${c})` }} />
+          {[25, 50, 75].map((x) => (
+            <span key={x} style={{ position: "absolute", left: `${x}%`, top: 0, bottom: 0, width: 1, background: "rgba(0,0,0,.45)" }} />
+          ))}
+        </div>
+      </div>
+    );
+  },
+});
+
+const FLAG_COLOUR: Record<string, string> = { yellow: "#facc15", blue: "#3b82f6", vsc: "#facc15", red: "#ef4444", green: "#22c55e", chequered: "#f4f4f5" };
+
+export const Flag = defineComponent({
+  name: "Flag",
+  props: z.object({
+    kind: z.enum(["yellow", "blue", "vsc", "red", "green", "chequered"]),
+    text: z.string().describe("What the driver must do: 'Yellow in sector 2: no overtaking'"),
+  }),
+  description: "A race-control flag banner",
+  component: ({ props }) => {
+    const c = FLAG_COLOUR[props.kind] ?? "#facc15";
+    return (
+      <div className={props.kind === "chequered" ? "pw-flag pw-flag-cheq" : "pw-flag"} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", borderRadius: 4, background: `${c}22`, borderLeft: `6px solid ${c}` }}>
+        <span style={{ font: "900 12px system-ui", letterSpacing: ".14em", color: c, textTransform: "uppercase" }}>{props.kind === "vsc" ? "VSC" : props.kind}</span>
+        <span style={{ font: "700 13px/1.3 system-ui", color: "#f4f6f8" }}>{props.text}</span>
+      </div>
+    );
+  },
+});
+
+const WallChild = z.union([Headline.ref, Note.ref, Stats.ref, Tyres.ref, Gap.ref, Laps.ref, Plan.ref, Calls.ref, Meter.ref, Flag.ref]);
 
 export const Wall = defineComponent({
   name: "Wall",
@@ -304,6 +353,7 @@ function WallFrame({ topic, tone: t, children }: { topic: string; tone?: string;
   const c = tone(t);
   return (
     <div
+      className={`pw-wall pw-tone-${t ?? "info"}`}
       style={{
         width: 340,
         display: "flex",
@@ -329,7 +379,7 @@ function WallFrame({ topic, tone: t, children }: { topic: string; tone?: string;
 
 export const pitWallLibrary = createLibrary({
   root: "Wall",
-  components: [Wall, Headline, Note, Stats, Stat, Tyres, Gap, Laps, Plan, Option, Calls, Call],
+  components: [Wall, Headline, Note, Stats, Stat, Tyres, Gap, Laps, Meter, Flag, Plan, Option, Calls, Call],
   actions: [BoxAction, StayOutAction, EngineMapAction, BrakeBiasAction],
 });
 
@@ -349,11 +399,19 @@ o1 = Option("Box now, mediums", "Fresh tyres to the flag; rejoin behind NOR", Ca
 o2 = Option("Stay out 4 laps", "Keep track position, tyres drop off", Call("Stay out", @StayOut(), "info"))`,
 ];
 
+EXAMPLES.push(`Driver: fuel?
+root = Wall("FUEL", [h, m, n, cs], "warn")
+h = Headline("Lift and coast, 0.2 kg a lap", "warn")
+m = Meter("Fuel", 46, "1.4 kg short of the flag", "warn")
+n = Note("12 laps left at 2.6 kg a lap. Lift 100 m early into the hairpins.")
+cs = Calls([Call("Lean map", @EngineMap(4), "warn")])`);
+
 const RULES = [
   "Every answer is one Wall panel. Put the answer first, as a Headline of a few words.",
   "Use ONLY numbers that are in RACE_STATE. Never invent gaps, times, positions, temperatures or compounds. Leave a widget out if its data is missing.",
   "Keep it small: 3 to 6 children in the Wall. The driver reads it at 300 km/h.",
   "Offer orders only when they help: a Box only with a compound in RACE_STATE.pit.compounds and when pit stops are enabled; EngineMap 1-5; BrakeBias within 3 of RACE_STATE.tuner.brakeBiasPct.",
+  "Use Flag only for a flag in RACE_STATE.flags. Use Meter for fuel (RACE_STATE.fuelKg against fuelNeededKg), battery (ersPct), damage (pit.damagePct) or track limits (trackLimits.strikes of trackLimits.allowed).",
   "For a follow-up question the driver might want, use Call(\"Gap ahead?\", @ToAssistant(\"what's the gap ahead?\")).",
 ];
 

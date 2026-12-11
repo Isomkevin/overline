@@ -17,7 +17,13 @@ import { EngineerRadioUi } from "@/lib/render/engineer-radio-ui";
 /** Keys that type nothing in the radio's field and so keep driving while a question is typed */
 const RADIO_DRIVE_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 import { askEngineer, raceContext } from "@/lib/ai/engineer-radio";
-import { drawPitWall, pitWallState } from "@/lib/ai/pit-wall/pit-wall";
+import { drawPitWall, pitWallState, PitWallWatch } from "@/lib/ai/pit-wall/pit-wall";
+import { LapLog, briefingState, debriefState, drawBroadcast, spokenLine, type BroadcastState, type TrialFacts } from "@/lib/ai/pit-wall/broadcast";
+import { BroadcastUi } from "@/lib/ai/pit-wall/broadcast-ui";
+import { nemesisOf } from "@/lib/ai/overlord/overlord-memory";
+import { moodOf, verdictLine as overlordVerdictLine } from "@/lib/ai/overlord/overlord-persona";
+import { getTrackInfo } from "@/lib/track-registry";
+import { paddockPlanFor } from "@/lib/paddock/paddock-state";
 import { PitWallUi, type PitWallOrder } from "@/lib/ai/pit-wall/pit-wall-ui";
 import { FlagCues } from "@/lib/sim/flag-cues";
 import { text as tx } from "@/lib/text";
@@ -5594,9 +5600,9 @@ export class DriveSession {
     const radioUi = typeof document !== "undefined" ? new EngineerRadioUi(container) : null;
     // The pit wall (ai/pit-wall): the engineer also answers with a panel on the HUD, written in OpenUI Lang as it
     // streams in, whose buttons give the car the same orders the MFD does (box, stay out, engine map, brake balance)
-    const recentLapsS: number[] = [];
-    let lapsRunId: unknown = undefined;
-    let lapsCount = -1;
+    const lapLog = new LapLog();
+    const pitWallWatch = new PitWallWatch();
+    let pitWallWatchAt = 0;
     let pitWallAbort: AbortController | null = null;
     let pitWallShownAt = -Infinity;
     const pitWallOrder = (o: PitWallOrder): string | null => {
@@ -5635,7 +5641,10 @@ export class DriveSession {
       pitWallAbort = ac;
       pitWallShownAt = performance.now();
       pitWall.begin(question);
-      const state = pitWallState(physics.telemetry, recentLapsS, pitStop.enabled);
+      // "brief me", "how did I do": the broadcast graphics, asked for on the radio
+      if (/\b(brief(ing)?|what'?s the plan)\b/i.test(question) && !/debrief/i.test(question)) return void showBroadcast("briefing", false);
+      if (/\b(debrief|how did (i|we) do)\b/i.test(question) && physics.telemetry.race?.resultsFinal) return void showBroadcast("debrief", false);
+      const state = currentPitWallState();
       void drawPitWall(question, state, settings.audio.engineerAi, {
         onText: (p) => {
           if (!ac.signal.aborted && !disposed) pitWall.stream(p);
@@ -5645,13 +5654,105 @@ export class DriveSession {
         },
       }, ac.signal);
     };
-    const pitWall = typeof document !== "undefined" ? new PitWallUi(container, { onOrder: pitWallOrder, onAsk: askPitWall }) : null;
+    const radioVolume = () => (settings.audio.muted ? 0 : settings.audio.volume * settings.audio.raceEngineerVolume);
+    const pitWall = typeof document !== "undefined" ? new PitWallUi(container, { onOrder: pitWallOrder, onAsk: askPitWall, volume: radioVolume }) : null;
+    /** What the pit wall knows this instant: the radio's facts, the crew's plan, fuel per lap, the weather */
+    const currentPitWallState = () => {
+      const w = getTrackEnv().weather;
+      return pitWallState(physics.telemetry, {
+        recentLapsS: lapLog.lapsS.slice(-8),
+        pitEnabled: pitStop.enabled,
+        fuelRateKg: lapLog.fuelRateKg(),
+        rain: w.rainIntensity,
+        waterMm: w.lineWaterMm,
+        trackC: w.trackTempC,
+        limitsAllowed: 4,
+      });
+    };
+    // The briefing before the lights and the debrief after the flag (ai/pit-wall/broadcast.ts): full-screen
+    // broadcast graphics. In the Overlord's trials it speaks them. The briefing holds the start like the pre-race show
+    let broadcastAbort: AbortController | null = null;
+    let briefingHold = false;
+    let briefedRunId: unknown = undefined;
+    let debriefedRunId: unknown = undefined;
+    let lastRecorded: ReturnType<typeof recordOverlordRace> | null = null;
+    let gridStartPos: number | undefined;
+    const broadcastUi = typeof document !== "undefined" ? new BroadcastUi(container, { volume: radioVolume, onClose: () => ((briefingHold = false), broadcastAbort?.abort()) }) : null;
+    const trialFacts = (): TrialFacts | undefined => {
+      const rec = activePlanFor(trackId);
+      if (!rec) return undefined;
+      const f = rec.plan.focus;
+      const focus = f.kind === "corners" ? `The ${f.band} corners` : f.kind === "consistency" ? "Consistency, lap after lap" : "No weakness it can name";
+      const mem = readOverlordMemory();
+      const nem = nemesisOf(mem);
+      return { decree: rec.decree, focus, marked: rec.plan.marked.map((m) => m.label).slice(0, 4), mood: moodOf(mem.wrath), nemesis: nem?.name ?? nem?.code };
+    };
+    const circuitName = () => {
+      const rec = activePlanFor(trackId);
+      return rec?.plan.name ?? rec?.trackName ?? getTrackInfo(trackId).name;
+    };
+    const showBroadcast = (kind: "briefing" | "debrief", hold: boolean) => {
+      if (!broadcastUi || disposed) return;
+      const t = physics.telemetry;
+      let state: BroadcastState;
+      if (kind === "briefing") {
+        const w = getTrackEnv().weather;
+        const mem = readOverlordMemory();
+        state = briefingState({
+          circuit: circuitName(),
+          t,
+          weather: { preset: String(w.conditions.weather), timeOfDay: String(w.conditions.timeOfDay), airC: w.ambientC, trackC: w.trackTempC, rain: w.rainIntensity },
+          rivals: mem.rivals,
+          nemesis: nemesisOf(mem),
+          trial: trialFacts(),
+          paddockPlan: paddockPlanFor(trackId),
+        });
+        gridStartPos = state.grid?.position;
+      } else {
+        const trial = lastRecorded?.plan ? trialFacts() ?? { decree: lastRecorded.plan.decree, focus: "", marked: [], mood: moodOf(lastRecorded.wrathAfter) } : undefined;
+        if (trial && lastRecorded) trial.verdictLine = overlordVerdictLine(lastRecorded);
+        state = debriefState({ circuit: circuitName(), t, results: t.race?.results ?? [], log: lapLog, gridStart: gridStartPos, recorded: lastRecorded, trial });
+      }
+      const voice = state.trial ? "overlord" : "engineer";
+      broadcastAbort?.abort();
+      const ac = new AbortController();
+      broadcastAbort = ac;
+      briefingHold = hold;
+      broadcastUi.begin(kind, voice);
+      void drawBroadcast(
+        state,
+        settings.audio.engineerAi,
+        {
+          onText: (p) => {
+            if (!ac.signal.aborted && !disposed) broadcastUi.stream(p);
+          },
+          onDone: (p, source) => {
+            if (ac.signal.aborted || disposed) return;
+            broadcastUi.finish(p, source, kind === "briefing" ? 45 : 30);
+            const now = performance.now();
+            const line = spokenLine(state);
+            // the Overlord's verdict is already spoken by its presence at the flag
+            if (voice === "overlord") {
+              if (kind === "briefing") overlord.announce(line, now);
+            } else engineer.answer(line, now);
+          },
+        },
+        ac.signal
+      );
+    };
+    // `?pitwall=showcase`: the pit wall runs through its panels during a race, for a demo or a recording
+    const showcase = typeof location !== "undefined" && new URLSearchParams(location.search).get("pitwall") === "showcase";
+    const SHOWCASE = ["How are my tyres?", "Gap behind?", "Should I box?", "Fuel?", "Can I get the car ahead?", "Any flags?", "Weather?", "Track limits?", "Damage?"];
+    let showcaseStep = 0;
+    let showcaseAt = 0;
     /** Calls the pit wall draws a panel for unasked, and the question it answers */
     const PIT_WALL_PROMPTS: Partial<Record<string, string>> = {
       tyres_hot: "The tyres are running hot. What should I do?",
       tyres_cold: "The tyres are cold. What should I do?",
       position_lost: "I just lost a place. Where are the cars around me?",
       final_lap: "Final lap. What do I need to know?",
+      track_limits: "Track limits warning. How many strikes have I got?",
+      penalty: "I've got a penalty. What does it cost me?",
     };
     // The Overlord in a trial it set: omens at its marked corners, its sigil and its voice (render/overlord-presence.ts)
     const overlord = new OverlordPresence(typeof document !== "undefined" ? container : null, scene);
@@ -7044,7 +7145,7 @@ export class DriveSession {
       }
       // The pause menu, the seat panel or a lost GPU context: the car waits
       // The career's pre-race show holds the car too: the physics, the lights and the qualifying clock wait under it
-      const showHold = preRaceShow.playing;
+      const showHold = preRaceShow.playing || briefingHold;
       const pauseHold = this.snapshot.paused || this.snapshot.seatPanel || gpuLost;
       const frozen = pauseHold || showHold;
       const driving = !inMenu && !frozen && !replaying && !device.wheelLost;
@@ -9193,15 +9294,33 @@ export class DriveSession {
       {
         const tel = physics.telemetry;
         const detail = settingsNow.audio.raceEngineer;
-        // The pit wall's lap chart: each completed lap's time, this run only
-        if (tel.runId !== lapsRunId) {
-          lapsRunId = tel.runId;
-          recentLapsS.length = 0;
-          lapsCount = tel.lapCount;
-        } else if (tel.lapCount !== lapsCount) {
-          lapsCount = tel.lapCount;
-          if (tel.lastLapTimeMs) recentLapsS.push(tel.lastLapTimeMs / 1000);
-          if (recentLapsS.length > 8) recentLapsS.shift();
+        // The pit wall's memory of the run: lap and sector times, fuel per lap
+        if (tel.runId !== lapLog.runIdSeen) pitWallWatch.reset();
+        lapLog.update(tel);
+        if (settingsNow.audio.raceEngineer !== "off" && !tel.race?.multiplayer) {
+          const race = tel.race;
+          // The briefing: once a run, as the grid forms (after the career's own pre-race show, if it plays)
+          if (race && race.phase === "lights" && briefedRunId !== tel.runId && !preRaceShow.playing && appPhaseNow === "driving") {
+            briefedRunId = tel.runId;
+            showBroadcast("briefing", true);
+          }
+          // lights out with the briefing still up: it gives way to the race
+          if (briefingHold && race?.phase === "racing") broadcastUi?.close();
+          // The debrief: once a run, when the classification is final
+          if (race?.resultsFinal && race.results?.length && debriefedRunId !== tel.runId) {
+            debriefedRunId = tel.runId;
+            setTimeout(() => showBroadcast("debrief", false), 2500);
+          }
+          // Unasked panels: the moments that need a decision, one every 30 s at most
+          if (race?.phase === "racing" && driving && !podium.playing && nowMs - pitWallWatchAt > 1000) {
+            pitWallWatchAt = nowMs;
+            const q = showcase ? null : pitWallWatch.check(currentPitWallState(), nowMs);
+            if (q && nowMs - pitWallShownAt > 30_000) askPitWall(q);
+            if (showcase && nowMs - Math.max(pitWallShownAt, showcaseAt) > 14_000) {
+              showcaseAt = nowMs;
+              askPitWall(SHOWCASE[showcaseStep++ % SHOWCASE.length]);
+            }
+          }
         }
         if (tel.runId !== engineerRunId) {
           // a new run (restart, another race): nothing carries over
@@ -9232,6 +9351,7 @@ export class DriveSession {
           if (race?.resultsFinal && race.results?.length && !race.multiplayer && overlordRecordedRun !== tel.runId) {
             overlordRecordedRun = tel.runId;
             const recorded = recordOverlordRace(trackId, race.results);
+            lastRecorded = recorded;
             if (recorded.plan) overlord.verdict(recorded, nowMs);
           }
         }
@@ -10126,6 +10246,8 @@ export class DriveSession {
       radioUi?.dispose();
       pitWallAbort?.abort();
       pitWall?.dispose();
+      broadcastAbort?.abort();
+      broadcastUi?.dispose();
       overlord.dispose();
       engineerVoice.stop();
       window.removeEventListener("keyup", onKeyUp);
