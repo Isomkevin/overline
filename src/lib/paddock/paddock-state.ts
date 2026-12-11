@@ -20,10 +20,10 @@ import { rulebook } from "./rulebook";
 export type StaffId = "td" | "strategist" | "loophole" | "stewards";
 
 export const STAFF: Record<StaffId, { name: string; role: string; initials: string; colour: string; brief: string }> = {
-  td: { name: "Ines Varga", role: "Technical Director", initials: "IV", colour: "#38bdf8", brief: "Where the car is slow, and what to build with the money" },
+  td: { name: "Ines Varga", role: "Technical Director", initials: "IV", colour: "#00e5ff", brief: "Where the car is slow, and what to build with the money" },
   strategist: { name: "Tomás Reyes", role: "Race Strategist", initials: "TR", colour: "#ccff00", brief: "The plan for the next round: stints, stops, tyres" },
-  loophole: { name: "Odile Marchetti", role: "Regulations & Grey Areas", initials: "OM", colour: "#f59e0b", brief: "What the rulebook allows that rivals haven't noticed" },
-  stewards: { name: "The Stewards", role: "Race control panel", initials: "⚖", colour: "#ef4444", brief: "Protests, penalties and hearings" },
+  loophole: { name: "Odile Marchetti", role: "Regulations & Grey Areas", initials: "OM", colour: "#ffb300", brief: "What the rulebook allows that rivals haven't noticed" },
+  stewards: { name: "The Stewards", role: "Race control panel", initials: "⚖", colour: "#ff2a3c", brief: "Protests, penalties and hearings" },
 };
 
 export interface PaddockContext {

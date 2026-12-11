@@ -1,10 +1,16 @@
 "use client";
 /**
- * The Paddock: the team principal's desk between races. The staff write memos in OpenUI Lang, streamed onto the desk
- * as they are written; the buttons in them decide (fund a package, adopt a race plan or a grey-area play, protest a
- * rival). The ledger, the stewards' room and the rulebook stay on the desk beside them.
+ * The Paddock: the team principal's desk between races, in the same shell and UI kit as the career screen.
+ *
+ * Everything the game knows for certain (standing, budget, the stewards' trust, race plans, hearings, the ledger,
+ * the rulebook) is drawn by the game itself, deterministically. One window is left for the staff: their memo,
+ * written in OpenUI Lang and streamed into it as they write. The buttons in a memo decide (fund a package, adopt a
+ * race plan or a grey-area play, protest a rival) through the same rules as everything else here.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Badge } from "@/components/ui/Badge";
+import { Button, Card, Disclosure, Meter, Sheet, TextField, ToastRegion, Well, cx, useToasts } from "@/components/ui";
+import { Icon } from "@/components/ui/icons";
 import { Renderer, type ActionEvent } from "@openuidev/react-lang";
 import { loadPlayerSettings } from "@/lib/settings/player-settings";
 import { localAiOn } from "@/lib/ai/engineer-radio";
@@ -42,8 +48,7 @@ export function Paddock() {
   const [active, setActive] = useState<StaffId>("td");
   const [memos, setMemos] = useState<Partial<Record<StaffId, MemoView>>>({});
   const [ask, setAsk] = useState("");
-  const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
-  const [rulesOpen, setRulesOpen] = useState(false);
+  const toasts = useToasts(3800);
   const aborts = useRef(new Map<StaffId, AbortController>());
   const saveRef = useRef<PaddockSave | null>(null);
   saveRef.current = save;
@@ -63,10 +68,7 @@ export function Paddock() {
     savePaddock(s);
     setSave(s);
   };
-  const flash = (text: string, ok = true) => {
-    setToast({ text, ok });
-    window.setTimeout(() => setToast((t) => (t?.text === text ? null : t)), 3800);
-  };
+  const flash = (text: string, ok = true) => toasts.show(text, { tone: ok ? "good" : "bad" });
 
   /** The oldest pending hearing, ruled now (its fine and trust applied), for the Stewards' memo */
   const ruleNext = useCallback((): Hearing | null => {
@@ -152,201 +154,252 @@ export function Paddock() {
     if (r.ok) commit(r.save);
   };
 
-  if (!ctx || !save) return <div className="pd-loading">Opening the paddock…</div>;
+  // Esc goes back to the game, like every other menu screen
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !(e.target instanceof HTMLInputElement)) window.location.assign("/play");
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+
+  if (!ctx || !save)
+    return (
+      <div className="lc-menu-screen fixed inset-0 grid place-items-center bg-lc-void text-lc-volt">
+        <span className="lc-h3 pd-writing">Opening the paddock…</span>
+      </div>
+    );
 
   const pending = save.hearings.filter((h) => h.status === "pending").length;
   const memo = memos[active];
   const env = { save, rules, decided: save.memos[active]?.decided };
   const aiOn = ai ? localAiOn(ai) : false;
+  const staff = STAFF[active];
+  const trustTone = save.reputation >= 60 ? "good" : save.reputation >= 40 ? "warn" : "bad";
 
   return (
-    <div className="pd-root">
+    <div className="lc-menu-screen lc-ui-zoom fixed inset-0 flex flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges] bg-lc-void pt-[max(1.5rem,env(safe-area-inset-top))] pr-[max(1.25rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1.25rem,env(safe-area-inset-left))] text-lc-chalk sm:pr-[max(2.5rem,env(safe-area-inset-right))] sm:pl-[max(2.5rem,env(safe-area-inset-left))]">
       <style>{PADDOCK_CSS}</style>
-      <header className="pd-top">
-        <a className="pd-back" href="/play">
-          ‹ Overline
-        </a>
-        <div className="pd-brand">
-          THE <b>PADDOCK</b>
+      <div className="mx-auto flex w-full max-w-[1280px] flex-1 flex-col gap-5">
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-lc-line pb-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <Button size="sm" variant="ghost" icon={<Icon name="back" />} href="/play">
+              Overline
+            </Button>
+            <h1 className="lc-h1 m-0">The Paddock</h1>
+            {ctx.demo && (
+              <Badge tone="warn" size="md">
+                Demo season
+              </Badge>
+            )}
+          </div>
+          <div className="flex min-w-0 flex-col items-end gap-1 text-right">
+            <span className="lc-h3">{ctx.team}</span>
+            <span className="lc-hint">
+              {ctx.series} · Round {Math.min(ctx.season.round, ctx.season.of)} of {ctx.season.of}
+            </span>
+          </div>
+        </header>
+
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="Championship" value={`P${ctx.championship.position}`} sub={`${ctx.championship.points} pts · top ${ctx.championship.promotionTop} promoted`} />
+          <Stat label="Budget" value={fmtK(save.budgetK)} sub={`${save.ledger.length} entries in the ledger`} />
+          <Card className="justify-center">
+            <span className="pd-label">Stewards' trust</span>
+            <Meter label="Trust" value={save.reputation / 100} tone={trustTone} detail={`${save.reputation}/100`} labelClassName="sr-only w-0" />
+          </Card>
+          {ctx.nextRound ? (
+            <Stat label="Next round" value={ctx.nextRound.circuit} sub={`${ctx.nextRound.laps} laps · ${ctx.nextRound.stopsRequired} stop${ctx.nextRound.stopsRequired === 1 ? "" : "s"}`} />
+          ) : (
+            <Stat label="Next round" value="Season over" />
+          )}
         </div>
-        <div className="pd-team">
-          <b>{ctx.team}</b>
-          <span>
-            {ctx.series} · Round {Math.min(ctx.season.round, ctx.season.of)} of {ctx.season.of}
-            {ctx.demo && <em className="pd-demo">Demo season</em>}
-          </span>
-        </div>
-        <div className="pd-kpis">
-          <Kpi label="Championship" value={`P${ctx.championship.position}`} sub={`${ctx.championship.points} pts · top ${ctx.championship.promotionTop} promoted`} />
-          <Kpi label="Budget" value={fmtK(save.budgetK)} />
-          <div className="pd-kpi">
-            <span>Stewards' trust</span>
-            <div className="pd-trust">
-              <i style={{ width: `${save.reputation}%`, background: save.reputation >= 60 ? "#ccff00" : save.reputation >= 40 ? "#f59e0b" : "#ef4444" }} />
+
+        <div className="grid min-h-0 flex-1 gap-5 lg:grid-cols-[260px_minmax(0,1fr)_300px]">
+          <Card title="Your staff" bodyClassName="gap-2">
+            {staffList.map((id) => {
+              const s = STAFF[id];
+              const fresh = !save.memos[id];
+              const badge = id === "stewards" ? pending : fresh ? 1 : 0;
+              const on = active === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => setActive(id)}
+                  style={{ ["--staff" as string]: s.colour }}
+                  className={cx(
+                    "group relative flex w-full items-center gap-3 rounded-lc-row border p-3 text-left transition-colors",
+                    on ? "border-[var(--staff)] bg-lc-titanium" : "border-lc-line bg-lc-well hover:border-lc-keyline",
+                  )}
+                >
+                  <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--staff)] font-[family-name:var(--font-chakra)] text-[15px] font-bold text-lc-void">{s.initials}</span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="lc-h3 truncate text-[15px]">{s.name}</span>
+                    <span className="truncate text-[12px] font-semibold text-[var(--staff)]">{s.role}</span>
+                  </span>
+                  {badge > 0 && (
+                    <Badge tone={id === "stewards" ? "bad" : "player"} size="sm" className="ms-auto">
+                      {id === "stewards" ? badge : "new"}
+                    </Badge>
+                  )}
+                </button>
+              );
+            })}
+            <p className="lc-hint m-0 mt-2">{aiOn ? `Memos written live by ${ai?.provider === "cloud" ? "Overline Cloud" : ai?.model}, drawn in OpenUI.` : "Memos written by the game. Set a race engineer AI in Settings for live memos."}</p>
+          </Card>
+
+          {/* The one window the staff write into */}
+          <Sheet className="pd-window-in flex min-w-0 flex-col gap-4 !p-0" style={{ ["--staff" as string]: staff.colour }}>
+            <div className="flex items-center gap-3 border-b border-lc-line px-5 py-3">
+              <span className="size-2.5 rounded-full bg-[var(--staff)]" />
+              <span className="lc-h3 min-w-0 truncate">
+                Memo · {staff.name} <span className="text-lc-slate">· {staff.role}</span>
+              </span>
+              <span className="ms-auto flex items-center gap-2">
+                {memo?.streaming ? (
+                  <Badge tone={{ color: "cyan" }} size="sm" dot="live" className="pd-writing">
+                    Writing
+                  </Badge>
+                ) : memo?.text ? (
+                  <Badge tone="neutral" size="sm" variant="outline">
+                    OpenUI · {memo.source === "ai" ? "live" : memo.source === "game" ? "game" : "saved"}
+                  </Badge>
+                ) : null}
+                <Button size="sm" variant="secondary" onClick={() => write(active, { fresh: true })} disabledReason={memo?.streaming ? "Still writing" : undefined}>
+                  New memo
+                </Button>
+              </span>
             </div>
-            <small>{save.reputation}/100</small>
-          </div>
-          {ctx.nextRound && <Kpi label="Next round" value={ctx.nextRound.circuit} sub={`${ctx.nextRound.laps} laps · ${ctx.nextRound.stopsRequired} stop${ctx.nextRound.stopsRequired === 1 ? "" : "s"}`} />}
-        </div>
-      </header>
-
-      <div className="pd-main">
-        <aside className="pd-staff">
-          <span className="pd-label">Your staff</span>
-          {staffList.map((id) => {
-            const s = STAFF[id];
-            const fresh = !save.memos[id];
-            const badge = id === "stewards" ? pending : fresh ? 1 : 0;
-            return (
-              <button key={id} className={`pd-person${active === id ? " on" : ""}`} style={{ ["--staff" as string]: s.colour }} onClick={() => setActive(id)}>
-                <span className="pd-avatar">{s.initials}</span>
-                <span className="pd-person-text">
-                  <b>{s.name}</b>
-                  <small>{s.role}</small>
-                  <em>{s.brief}</em>
-                </span>
-                {badge > 0 && <span className="pd-badge">{id === "stewards" ? badge : "new"}</span>}
-              </button>
-            );
-          })}
-          <div className="pd-ai">{aiOn ? `Staff written by ${ai?.provider === "cloud" ? "Overline Cloud" : ai?.model} · OpenUI` : "Staff written by the game · set a Race engineer AI for live memos"}</div>
-        </aside>
-
-        <main className="pd-desk">
-          <div className="pd-desk-head">
-            <span className="pd-label">On your desk</span>
-            {memo?.streaming && <span className="pd-writing">{STAFF[active].name.split(" ")[0]} is writing…</span>}
-            <button className="pd-ghost" onClick={() => write(active, { fresh: true })} disabled={memo?.streaming}>
-              New memo
-            </button>
-          </div>
-          <PaddockContextR.Provider value={env}>
-            {memo?.text ? (
-              <div className={`pd-paper${memo.streaming ? " is-streaming" : ""}`}>
-                <Renderer response={memo.text} library={paddockLibrary} isStreaming={memo.streaming} onAction={onAction} />
-              </div>
-            ) : (
-              <div className="pd-empty">
-                <span className="pd-avatar big" style={{ ["--staff" as string]: STAFF[active].colour }}>
-                  {STAFF[active].initials}
-                </span>
-                {STAFF[active].name} is writing to you…
-              </div>
-            )}
-          </PaddockContextR.Provider>
-          {env.decided && <div className="pd-decided">✓ {env.decided}</div>}
-          <form
-            className="pd-ask"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!ask.trim()) return;
-              write(active, { ask });
-              setAsk("");
-            }}
-          >
-            <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder={active === "stewards" ? "Ask the Stewards about a ruling…" : `Ask ${STAFF[active].name.split(" ")[0]} something…`} />
-            <button type="submit">Ask</button>
-          </form>
-        </main>
-
-        <aside className="pd-side">
-          <section>
-            <span className="pd-label">Race plans</span>
-            {save.plans.length ? (
-              save.plans.slice(0, 3).map((p) => (
-                <div key={p.trackId} className="pd-line">
-                  <b>{p.circuit}</b>
-                  <span>{p.text}</span>
-                </div>
-              ))
-            ) : (
-              <div className="pd-none">None yet: ask Tomás.</div>
-            )}
-            {save.plays.length > 0 && (
-              <>
-                <span className="pd-label" style={{ marginTop: 12 }}>
-                  Plays in use
-                </span>
-                {save.plays.map((p) => (
-                  <div key={p.ref} className="pd-line">
-                    <b>{p.ref}</b>
-                    <span>
-                      {p.title} · {Math.round(p.risk * 100)}% risk
-                    </span>
+            <div className={cx("min-h-[420px] flex-1 px-5", memo?.streaming && "pd-scan")}>
+              <PaddockContextR.Provider value={env}>
+                {memo?.text ? (
+                  <Renderer response={memo.text} library={paddockLibrary} isStreaming={memo.streaming} onAction={onAction} />
+                ) : (
+                  <div className="flex h-full min-h-[360px] flex-col items-center justify-center gap-3 text-lc-slate">
+                    <span className="grid size-16 place-items-center rounded-full bg-[var(--staff)] font-[family-name:var(--font-chakra)] text-[22px] font-bold text-lc-void">{staff.initials}</span>
+                    <span className="pd-writing">{staff.name} is writing to you…</span>
                   </div>
-                ))}
-              </>
-            )}
-          </section>
-          <section>
-            <span className="pd-label">Stewards' room</span>
-            {save.hearings.length ? (
-              save.hearings.slice(0, 5).map((h) => (
-                <div key={h.id} className="pd-line">
-                  <b className={`pd-v pd-v-${h.verdict ?? "pending"}`}>{h.verdict ?? "pending"}</b>
-                  <span>{h.title}</span>
-                </div>
-              ))
-            ) : (
-              <div className="pd-none">No hearings.</div>
-            )}
-          </section>
-          <section className="pd-ledger">
-            <span className="pd-label">Ledger</span>
-            {save.ledger.slice(0, 9).map((l, i) => (
-              <div key={i} className="pd-line">
-                <span>{l.text}</span>
-                {l.amountK !== undefined && <b className={l.amountK < 0 ? "neg" : "pos"}>{l.amountK < 0 ? "−" : "+"}{fmtK(Math.abs(l.amountK))}</b>}
-              </div>
-            ))}
-          </section>
-        </aside>
-      </div>
-
-      <footer className={`pd-rules${rulesOpen ? " open" : ""}`}>
-        <button className="pd-rules-tab" onClick={() => setRulesOpen((o) => !o)}>
-          📖 The rulebook <small>read from the game's code · {rules.length} clauses</small>
-        </button>
-        {rulesOpen && (
-          <div className="pd-rules-list">
-            {rules.map((c) => (
-              <div key={c.ref} className="pd-clause">
-                <div className="pd-clause-head">
-                  <span className="pd-ref">{c.ref}</span> {c.title}
-                </div>
-                <p>{c.text}</p>
-                {c.loophole && (
-                  <p className="pd-grey">
-                    Grey area: {c.loophole.play}. <b>{Math.round(c.loophole.protestRisk * 100)}% protest risk.</b>
-                  </p>
                 )}
-                <code>{c.source}</code>
-              </div>
-            ))}
-            <button
-              className="pd-ghost"
-              onClick={() => {
-                resetPaddock(save.careerId);
-                location.reload();
+              </PaddockContextR.Provider>
+            </div>
+            {env.decided && <div className="px-5 text-[14px] font-semibold text-lc-gain">✓ {env.decided}</div>}
+            <form
+              className="flex items-end gap-2 border-t border-lc-line px-5 py-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!ask.trim()) return;
+                write(active, { ask });
+                setAsk("");
               }}
             >
-              Reset the paddock
-            </button>
-          </div>
-        )}
-      </footer>
+              <div className="min-w-0 flex-1">
+                <TextField label={`Ask ${active === "stewards" ? "the Stewards" : staff.name.split(" ")[0]}`} hideLabel value={ask} onChange={setAsk} placeholder={active === "stewards" ? "Ask the Stewards about a ruling…" : `Ask ${staff.name.split(" ")[0]} something…`} />
+              </div>
+              <Button type="submit" variant="primary">
+                Ask
+              </Button>
+            </form>
+          </Sheet>
 
-      {toast && <div className={`pd-toast${toast.ok ? "" : " bad"}`}>{toast.text}</div>}
+          <div className="flex min-w-0 flex-col gap-3">
+            <Card title="Race plans">
+              {save.plans.length ? (
+                save.plans.slice(0, 3).map((p) => <Line key={p.trackId} left={p.circuit} right={p.text} />)
+              ) : (
+                <p className="lc-hint m-0">None yet: ask Tomás.</p>
+              )}
+              {save.plays.length > 0 && (
+                <Well className="mt-2 flex flex-col gap-1 p-2.5">
+                  <span className="pd-label">Plays in use</span>
+                  {save.plays.map((p) => (
+                    <Line key={p.ref} left={p.ref} right={`${p.title} · ${Math.round(p.risk * 100)}% risk`} />
+                  ))}
+                </Well>
+              )}
+            </Card>
+            <Card title="Stewards' room">
+              {save.hearings.length ? (
+                save.hearings.slice(0, 5).map((h) => (
+                  <div key={h.id} className="flex items-start gap-2 py-1">
+                    <Badge size="sm" tone={h.verdict === "upheld" ? "bad" : h.verdict === "warning" ? "warn" : h.verdict ? "good" : "neutral"}>
+                      {h.verdict ?? "pending"}
+                    </Badge>
+                    <span className="text-[13px] leading-snug text-lc-fog">{h.title}</span>
+                  </div>
+                ))
+              ) : (
+                <p className="lc-hint m-0">No hearings.</p>
+              )}
+            </Card>
+            <Card title="Ledger">
+              {save.ledger.slice(0, 8).map((l, i) => (
+                <div key={i} className="flex justify-between gap-3 border-b border-lc-line py-1.5 text-[13px] last:border-0">
+                  <span className="text-lc-fog">{l.text}</span>
+                  {l.amountK !== undefined && (
+                    <span className={cx("lc-mono shrink-0", l.amountK < 0 ? "text-lc-loss-ink" : "text-lc-gain")}>
+                      {l.amountK < 0 ? "−" : "+"}
+                      {fmtK(Math.abs(l.amountK))}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </Card>
+          </div>
+        </div>
+
+        <Card title="The rulebook" description={`Read from the game's code: ${rules.length} clauses, with the numbers the game enforces`}>
+          <Disclosure moreLabel="Show the clauses" lessLabel="Hide the clauses" count={rules.length}>
+            <div className="grid gap-3 md:grid-cols-2">
+              {rules.map((c) => (
+                <div key={c.ref} className="pd-clause">
+                  <div className="pd-clause-head">
+                    <span className="pd-ref">{c.ref}</span> {c.title}
+                  </div>
+                  <p>{c.text}</p>
+                  {c.loophole && (
+                    <p className="pd-grey">
+                      Grey area: {c.loophole.play}. <b>{Math.round(c.loophole.protestRisk * 100)}% protest risk.</b>
+                    </p>
+                  )}
+                  <code>{c.source}</code>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3">
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  resetPaddock(save.careerId);
+                  location.reload();
+                }}
+              >
+                Reset the paddock
+              </Button>
+            </div>
+          </Disclosure>
+        </Card>
+      </div>
+      <ToastRegion toasts={toasts.toasts} />
     </div>
   );
 }
 
-function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="pd-kpi">
-      <span>{label}</span>
-      <b>{value}</b>
-      {sub && <small>{sub}</small>}
+    <Card className="justify-center" bodyClassName="gap-1">
+      <span className="pd-label">{label}</span>
+      <span className="lc-h2 m-0 truncate">{value}</span>
+      {sub && <span className="lc-hint truncate">{sub}</span>}
+    </Card>
+  );
+}
+
+function Line({ left, right }: { left: string; right: string }) {
+  return (
+    <div className="flex flex-col gap-0.5 border-b border-lc-line py-1.5 last:border-0">
+      <span className="text-[13px] font-semibold">{left}</span>
+      <span className="text-[12px] leading-snug text-lc-fog">{right}</span>
     </div>
   );
 }

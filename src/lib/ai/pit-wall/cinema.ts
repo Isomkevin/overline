@@ -47,6 +47,24 @@ const CSS = `
 .bc-grid > *:nth-child(1) { animation-delay: .9s } .bc-grid > *:nth-child(2) { animation-delay: 1.1s } .bc-grid > *:nth-child(3) { animation-delay: 1.3s }
 .bc-grid > *:nth-child(4) { animation-delay: 1.5s } .bc-grid > *:nth-child(5) { animation-delay: 1.7s } .bc-grid > *:nth-child(6) { animation-delay: 1.9s }
 .bc-stamp { animation: bc-stamp .5s cubic-bezier(.2,.9,.2,1) 2.1s both; }
+/* In the race: see-through, out of the way, dismissed with a CRT switch-off */
+@keyframes pw-off { 0% { transform: none; filter: none; opacity: 1 } 35% { transform: scale(1.02, .04); filter: brightness(3) saturate(0); opacity: 1 } 70% { transform: scale(.02, .02); filter: brightness(4); opacity: .9 } 100% { transform: scale(0, 0); opacity: 0 } }
+@keyframes pw-dot { 0% { opacity: 0 } 60% { opacity: 1; box-shadow: 0 0 18px 6px #ccff00 } 100% { opacity: 0 } }
+.pw-host { transition: opacity .5s ease, transform .5s ease; }
+.pw-host .pw-wall { background: linear-gradient(180deg, rgba(10,12,16,.68), rgba(10,12,16,.5)) !important; backdrop-filter: blur(6px) saturate(1.2); -webkit-backdrop-filter: blur(6px) saturate(1.2); }
+.pw-host.pw-ghost { opacity: .5; transform: translateX(10px) scale(.97); }
+.pw-host.pw-ghost:hover, .pw-host:hover { opacity: 1; transform: none; }
+.pw-host.pw-ghost .pw-wall::after { animation: none; }
+.pw-host.pw-leaving { animation: pw-off .32s cubic-bezier(.6,0,.9,.4) both; transform-origin: 50% 50%; pointer-events: none !important; }
+.pw-x { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px; background: rgba(8,10,14,.6); color: rgba(244,246,248,.6); font: 700 10px system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+.pw-x:hover { color: #0b0d10; background: #ccff00; }
+.pw-x kbd { font: 700 10px ui-monospace, monospace; padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; opacity: .8; }
+.bc-hud { position: absolute; top: 74px; left: 18px; z-index: 44; pointer-events: auto; transform-origin: top left; transform: scale(.5); opacity: .9; transition: opacity .4s, transform .4s; animation: pw-in .5s cubic-bezier(.2,.9,.2,1) both; }
+.bc-hud .bc-stage { animation: none; }
+.bc-hud.bc-dim { opacity: .55; }
+.bc-hud:hover { opacity: 1; }
+.bc-hud > .pw-x { position: absolute; top: -26px; left: 0; transform: scale(1.4); transform-origin: top left; }
+.bc-hud.pw-leaving { animation: pw-off .34s cubic-bezier(.6,0,.9,.4) both; transform-origin: 30% 30%; }
 .bc-hint { position: absolute; bottom: calc(9vh + 14px); left: 50%; transform: translateX(-50%); z-index: 2; font: 700 11px system-ui; letter-spacing: .2em; color: rgba(244,246,248,.5); text-transform: uppercase; }
 `;
 
@@ -111,6 +129,27 @@ export function radioChirp(volume: number, urgent = false): void {
     o.start(t + 0.1 + i * 0.11);
     o.stop(t + 0.2 + i * 0.11);
   });
+}
+
+/** The radio keying off: a click and a tail of static, for a panel switched off */
+export function radioOff(volume: number): void {
+  const a = audio();
+  if (!a || volume <= 0) return;
+  const out = a.createGain();
+  out.gain.value = 0.22 * volume;
+  out.connect(a.destination);
+  const t = a.currentTime + 0.01;
+  const o = a.createOscillator();
+  const g = a.createGain();
+  o.type = "triangle";
+  o.frequency.setValueAtTime(900, t);
+  o.frequency.exponentialRampToValueAtTime(90, t + 0.18);
+  g.gain.setValueAtTime(0.35, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+  o.connect(g).connect(out);
+  o.start(t);
+  o.stop(t + 0.22);
+  noise(a, t + 0.03, 0.12, 0.35, out);
 }
 
 /** The Overlord's sting: a sub drop under a rising hiss */

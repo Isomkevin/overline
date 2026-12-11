@@ -20,8 +20,12 @@ export interface PaddockEnv {
 export const PaddockContextR = createContext<PaddockEnv | null>(null);
 const useEnv = () => useContext(PaddockContextR);
 
-const LABEL: CSSProperties = { font: "700 10px/1 var(--font-chakra, system-ui)", letterSpacing: ".16em", textTransform: "uppercase", color: "rgba(230,236,240,.55)" };
-const TONES: Record<string, string> = { info: "#7dd3fc", good: "#ccff00", warn: "#f59e0b", bad: "#ef4444" };
+// The game's own tokens (app/globals.css), so the memos look like the rest of Overline
+const LABEL: CSSProperties = { font: '700 11px/1 "LC Chakra Ext", var(--font-chakra), system-ui', letterSpacing: ".14em", textTransform: "uppercase", color: "var(--color-lc-slate)" };
+const TONES: Record<string, string> = { info: "var(--color-lc-info)", good: "var(--color-lc-volt)", warn: "var(--color-lc-caution)", bad: "var(--color-lc-loss)" };
+const RED = "var(--color-lc-loss)";
+const AMBER = "var(--color-lc-caution)";
+const VOLT = "var(--color-lc-volt)";
 
 // ── Actions ──
 
@@ -76,7 +80,7 @@ export const PCall = defineComponent({
         className="pd-call"
         disabled={streaming || !!dup}
         onClick={() => trigger(props.label, undefined, props.action as unknown as ActionPlan)}
-        style={{ border: `1px solid ${c}`, color: props.tone === "good" || !props.tone ? "#0b0d10" : c, background: props.tone === "good" || !props.tone ? c : "transparent" }}
+        style={{ border: `1px solid ${c}`, color: props.tone === "good" || !props.tone ? "var(--color-lc-void)" : c, background: props.tone === "good" || !props.tone ? c : "transparent" }}
       >
         {props.label}
       </button>
@@ -213,14 +217,14 @@ export const Play = defineComponent({
       <div className="pd-card pd-play">
         <div className="pd-card-top">
           <span className="pd-ref">{props.ref}</span>
-          <span className="pd-risk" style={{ color: risk >= 30 ? "#ef4444" : risk >= 15 ? "#f59e0b" : "#ccff00" }}>
+          <span className="pd-risk" style={{ color: risk >= 30 ? RED : risk >= 15 ? AMBER : VOLT }}>
             {risk}% protest risk
           </span>
         </div>
         <b className="pd-card-title">{props.title}</b>
         <span className="pd-gain">{props.edge}</span>
         <div className="pd-riskbar">
-          <span style={{ width: `${risk}%`, background: risk >= 30 ? "#ef4444" : risk >= 15 ? "#f59e0b" : "#ccff00" }} />
+          <span style={{ width: `${risk}%`, background: risk >= 30 ? RED : risk >= 15 ? AMBER : VOLT }} />
         </div>
         {adopted ? <span className="pd-ok">✓ Adopted</span> : renderNode(props.call)}
       </div>
@@ -245,7 +249,7 @@ export const Hearing = defineComponent({
   }),
   description: "A stewards' decision document",
   component: ({ props }) => {
-    const c = props.verdict === "upheld" ? "#ef4444" : props.verdict === "warning" ? "#f59e0b" : "#ccff00";
+    const c = props.verdict === "upheld" ? RED : props.verdict === "warning" ? AMBER : VOLT;
     return (
       <div className="pd-hearing">
         <span style={{ ...LABEL, display: "block", marginBottom: 8 }}>Decision of the Stewards</span>

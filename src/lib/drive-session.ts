@@ -5655,7 +5655,10 @@ export class DriveSession {
       }, ac.signal);
     };
     const radioVolume = () => (settings.audio.muted ? 0 : settings.audio.volume * settings.audio.raceEngineerVolume);
-    const pitWall = typeof document !== "undefined" ? new PitWallUi(container, { onOrder: pitWallOrder, onAsk: askPitWall, volume: radioVolume }) : null;
+    // Enter switches a panel off when it isn't typing on the radio, starting the race or bound to a control
+    const panelKeyFree = (code: string) => !radioUi?.isOpen && !preRaceShow.playing && !keyLookup.has(code);
+    const pitWall =
+      typeof document !== "undefined" ? new PitWallUi(container, { onOrder: pitWallOrder, onAsk: askPitWall, volume: radioVolume, canKeyDismiss: panelKeyFree }) : null;
     /** What the pit wall knows this instant: the radio's facts, the crew's plan, fuel per lap, the weather */
     const currentPitWallState = () => {
       const w = getTrackEnv().weather;
@@ -5677,7 +5680,10 @@ export class DriveSession {
     let debriefedRunId: unknown = undefined;
     let lastRecorded: ReturnType<typeof recordOverlordRace> | null = null;
     let gridStartPos: number | undefined;
-    const broadcastUi = typeof document !== "undefined" ? new BroadcastUi(container, { volume: radioVolume, onClose: () => ((briefingHold = false), broadcastAbort?.abort()) }) : null;
+    const broadcastUi =
+      typeof document !== "undefined"
+        ? new BroadcastUi(container, { volume: radioVolume, canKeyDismiss: panelKeyFree, onClose: () => ((briefingHold = false), broadcastAbort?.abort()) })
+        : null;
     const trialFacts = (): TrialFacts | undefined => {
       const rec = activePlanFor(trackId);
       if (!rec) return undefined;
@@ -5718,7 +5724,10 @@ export class DriveSession {
       const ac = new AbortController();
       broadcastAbort = ac;
       briefingHold = hold;
-      broadcastUi.begin(kind, voice);
+      // Full screen only when the car is still (the held start, or parked after the flag); a moving car gets the
+      // see-through card, so nothing ever covers the track while you drive
+      const moving = t.speedKmh > 20 || (t.race?.phase === "racing" && !t.race.resultsFinal);
+      broadcastUi.begin(kind, voice, hold || !moving ? "cinema" : "hud");
       void drawBroadcast(
         state,
         settings.audio.engineerAi,
