@@ -14,6 +14,11 @@ const browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executab
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, recordVideo: { dir: OUT, size: { width: 1920, height: 1080 } } });
 const page = await ctx.newPage();
 const wait = (ms) => page.waitForTimeout(ms);
+// RAW=1: no cards or captions burnt in (the trailer is edited afterwards); moments go to record/out/paddock.marks.json
+const RAW = !!process.env.RAW;
+const T0 = Date.now();
+const marks = [];
+const mark = (what) => marks.push({ t: (Date.now() - T0) / 1000, what });
 await page.goto(URL, { timeout: 240_000 });
 // Filmed at 1920 x 1080 with the page zoomed, so the interface reads large on a phone (after load: Next.js
 // replaces the head while it hydrates); the Next.js dev badge hidden
@@ -23,13 +28,14 @@ await page.addStyleTag({
 #rec-card{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 40%,#1b1f2b,#08090d 70%);color:#f5f7fa;text-align:center;transition:opacity .6s;font-family:"LC Chakra Ext",system-ui}
 #rec-card .t{font-size:84px;font-weight:800;font-style:italic;text-transform:uppercase;letter-spacing:-.01em}#rec-card .t b{color:#ccff00}#rec-card .s{font-size:26px;opacity:.8;margin-top:12px}#rec-card .b{margin-top:34px;font-size:16px;opacity:.55;letter-spacing:.25em;text-transform:uppercase}`,
 });
-const caption = (h) => page.evaluate((h) => {
+const caption = (h) => RAW ? Promise.resolve(void mark("cap:" + h)) : page.evaluate((h) => {
   let c = document.getElementById("rec-cap");
   if (!c) ((c = document.createElement("div")), (c.id = "rec-cap"), document.body.appendChild(c));
   c.innerHTML = h;
   c.classList.toggle("on", !!h);
 }, h);
 const card = async (t, s, b, ms) => {
+  if (RAW) return void mark("card:" + t);
   await page.evaluate(([t, s, b]) => {
     const d = document.createElement("div");
     d.id = "rec-card";
@@ -83,7 +89,8 @@ const video = page.video();
 await ctx.close();
 await browser.close();
 const webm = await video.path();
-const mp4 = path.join(OUT, "paddock.mp4");
+const mp4 = path.join(OUT, RAW ? "paddock-raw.mp4" : "paddock.mp4");
+if (RAW) (await import("node:fs")).writeFileSync(path.join(OUT, "paddock.marks.json"), JSON.stringify(marks, null, 1));
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", webm, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", mp4]);
 rmSync(webm, { force: true });
 console.log("Saved", mp4);
