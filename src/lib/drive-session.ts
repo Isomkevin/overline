@@ -17,6 +17,8 @@ import { EngineerRadioUi } from "@/lib/render/engineer-radio-ui";
 /** Keys that type nothing in the radio's field and so keep driving while a question is typed */
 const RADIO_DRIVE_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 import { askEngineer, raceContext } from "@/lib/ai/engineer-radio";
+import { drawPitWall, pitWallState } from "@/lib/ai/pit-wall/pit-wall";
+import { PitWallUi, type PitWallOrder } from "@/lib/ai/pit-wall/pit-wall-ui";
 import { FlagCues } from "@/lib/sim/flag-cues";
 import { text as tx } from "@/lib/text";
 import { perLanguage } from "@/lib/per-language";
@@ -5590,6 +5592,67 @@ export class DriveSession {
     const engineerVoice = new EngineerVoice();
     // The radio on screen: every call captioned, and the box the radio key opens to ask (ai/engineer-radio.ts)
     const radioUi = typeof document !== "undefined" ? new EngineerRadioUi(container) : null;
+    // The pit wall (ai/pit-wall): the engineer also answers with a panel on the HUD, written in OpenUI Lang as it
+    // streams in, whose buttons give the car the same orders the MFD does (box, stay out, engine map, brake balance)
+    const recentLapsS: number[] = [];
+    let lapsRunId: unknown = undefined;
+    let lapsCount = -1;
+    let pitWallAbort: AbortController | null = null;
+    let pitWallShownAt = -Infinity;
+    const pitWallOrder = (o: PitWallOrder): string | null => {
+      if (disposed) return null;
+      const now = performance.now();
+      if (o.type === "box") {
+        const compounds: readonly string[] = physics.telemetry.pit?.compounds ?? physics.tyreCompounds ?? ["soft", "medium", "hard", "intermediate", "wet"];
+        if (!pitStop.enabled || !compounds.includes(o.compound)) return null;
+        pitStop.setStrategy({ boxRequested: true, nextCompound: o.compound as TireCompound, repairDamage: o.repair });
+        engineer.answer(`Copy. Box this lap, box this lap. ${o.compound}s on.`, now);
+        return `Boxing this lap · ${o.compound}`;
+      }
+      if (o.type === "stayOut") {
+        pitStop.setStrategy({ boxRequested: false });
+        engineer.answer("Understood. Stay out, stay out.", now);
+        return "Staying out";
+      }
+      if (o.type === "engineMap") {
+        const map = Math.max(1, Math.min(5, Math.round(o.map)));
+        this.setLiveTuner({ engineMap: map });
+        engineer.answer(`Engine map ${map}.`, now);
+        return `Engine map ${map}`;
+      }
+      const tuner = physics.getLiveTunerState?.() ?? physics.telemetry.liveTuner;
+      if (!tuner || !Number.isFinite(o.pct)) return null;
+      // never more than 3 % from where the driver had it
+      const pct = Math.round(Math.max(tuner.brakeBiasPct - 3, Math.min(tuner.brakeBiasPct + 3, o.pct)) * 10) / 10;
+      this.setLiveTuner({ brakeBiasPct: pct });
+      engineer.answer(`Brake balance ${pct}.`, now);
+      return `Brake balance ${pct}%`;
+    };
+    const askPitWall = (question: string) => {
+      if (!pitWall || disposed || settings.audio.raceEngineer === "off") return;
+      pitWallAbort?.abort();
+      const ac = new AbortController();
+      pitWallAbort = ac;
+      pitWallShownAt = performance.now();
+      pitWall.begin(question);
+      const state = pitWallState(physics.telemetry, recentLapsS, pitStop.enabled);
+      void drawPitWall(question, state, settings.audio.engineerAi, {
+        onText: (p) => {
+          if (!ac.signal.aborted && !disposed) pitWall.stream(p);
+        },
+        onDone: (p, source) => {
+          if (!ac.signal.aborted && !disposed) pitWall.finish(p, source);
+        },
+      }, ac.signal);
+    };
+    const pitWall = typeof document !== "undefined" ? new PitWallUi(container, { onOrder: pitWallOrder, onAsk: askPitWall }) : null;
+    /** Calls the pit wall draws a panel for unasked, and the question it answers */
+    const PIT_WALL_PROMPTS: Partial<Record<string, string>> = {
+      tyres_hot: "The tyres are running hot. What should I do?",
+      tyres_cold: "The tyres are cold. What should I do?",
+      position_lost: "I just lost a place. Where are the cars around me?",
+      final_lap: "Final lap. What do I need to know?",
+    };
     // The Overlord in a trial it set: omens at its marked corners, its sigil and its voice (render/overlord-presence.ts)
     const overlord = new OverlordPresence(typeof document !== "undefined" ? container : null, scene);
     // Overline's MCP bridge (ai/mcp-bridge.ts): an assistant on this computer reads the race as the engineer does, and
@@ -5633,6 +5696,9 @@ export class DriveSession {
     let radioAnswerSource: string | undefined;
     engineerVoice.onSay = (call) => {
       if (settings.audio.raceEngineerCaptions) radioUi?.say(call, call.kind === "answer" ? radioAnswerSource : undefined);
+      // The pit wall speaks up for the calls that need a decision, at most once every 30 s
+      const prompt = PIT_WALL_PROMPTS[call.kind];
+      if (prompt && performance.now() - pitWallShownAt > 30_000) askPitWall(prompt);
     };
     let radioBusy = false;
     const radioStatus = { lastQuestion: "", lastSource: "", lastError: "", lastMs: 0 };
@@ -5643,6 +5709,7 @@ export class DriveSession {
         radioBusy = true;
         radioUi.thinking(true);
         radioStatus.lastQuestion = question;
+        askPitWall(question);
         // the race as it stands when asked, handed over read-only; the answer comes back when it comes
         void askEngineer(question, raceContext(physics.telemetry), settings.audio.engineerAi).then((a) => {
           radioBusy = false;
@@ -9126,6 +9193,16 @@ export class DriveSession {
       {
         const tel = physics.telemetry;
         const detail = settingsNow.audio.raceEngineer;
+        // The pit wall's lap chart: each completed lap's time, this run only
+        if (tel.runId !== lapsRunId) {
+          lapsRunId = tel.runId;
+          recentLapsS.length = 0;
+          lapsCount = tel.lapCount;
+        } else if (tel.lapCount !== lapsCount) {
+          lapsCount = tel.lapCount;
+          if (tel.lastLapTimeMs) recentLapsS.push(tel.lastLapTimeMs / 1000);
+          if (recentLapsS.length > 8) recentLapsS.shift();
+        }
         if (tel.runId !== engineerRunId) {
           // a new run (restart, another race): nothing carries over
           engineerRunId = tel.runId;
@@ -10047,6 +10124,8 @@ export class DriveSession {
       setCursorHidden(false);
       window.removeEventListener("keydown", onKeyDown);
       radioUi?.dispose();
+      pitWallAbort?.abort();
+      pitWall?.dispose();
       overlord.dispose();
       engineerVoice.stop();
       window.removeEventListener("keyup", onKeyUp);
