@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { bumpStaticShadows } from "@/lib/render/static-shadow-epoch";
-import type { BuiltTrackData } from "@/lib/track-data";
+import { evaluateSampleLateralHeightM, type BuiltTrackData } from "@/lib/track-data";
 import { withBasePath } from "@/lib/base-path";
 import type { BrakingGuide } from "@/lib/sim/speed-profile";
 import {
@@ -35,6 +35,8 @@ import { loadVenueLayout } from "@/lib/render/venue-model";
 import { tieredAnisotropy } from "@/lib/render/texture-anisotropy";
 import { venueModelFiles, type VenueModelFiles, type VenuePair } from "@/lib/venue-models";
 import { buildProceduralVenue } from "@/lib/render/procedural-venue";
+import { buildProceduralLand } from "@/lib/render/procedural-terrain";
+import { buildF1Trackside, hasTracksideData, tracksidePavedAt, tracksideWallAt } from "@/lib/render/f1-trackside";
 import { mobileClassGpu } from "@/lib/vr/headset";
 
 /** Nodes of fences, nets and wire whose materials have generic names (a model's "Track_Fences_Safety_Mesh") */
@@ -283,7 +285,12 @@ function loadTrackGlb(
   /** Mesh/node names excluded from casting shadows (track data `noShadowMeshes`) */
   noShadowMeshes: readonly string[] = [],
   /** Material names excluded from casting shadows (track data `noShadowMaterials`) */
-  noShadowMaterials: readonly string[] = []
+  noShadowMaterials: readonly string[] = [],
+  /**
+   * Overline: called once when the circuit's model can't be had, so the stand-in can get land of its own; given the
+   * circuit's scenery files as they load (its foliage's tree models are used again there)
+   */
+  onFallback?: (scenery: Promise<(THREE.Object3D | null)[]>) => void
 ): void {
   const cutMaterialNames = new Set(cutMaterials);
   const roadMaterialNames = new Set(roadMaterials);
@@ -528,8 +535,17 @@ function loadTrackGlb(
     .catch((err) => {
       if (err instanceof SupersededLoad || !current()) return;
       console.warn("Using fallback procedural track geometry:", err);
+      onFallback?.(sceneryLoad);
       assetProgress.fail("track");
     });
+}
+
+/** Overline: a generated circuit's run-off accent colour, one of the colours circuits paint their run-off bands, by its id */
+function accentFor(id: string): string {
+  const colours = ["#00a1de", "#d6262e", "#1d4fa3", "#e8b015", "#0f8a5f"];
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return colours[(h >>> 0) % colours.length];
 }
 
 function createAsphaltTexture(): THREE.CanvasTexture {
@@ -941,30 +957,30 @@ export function buildCircuitScene(
   const trackUVs: number[] = [];
   const trackIndices: number[] = [];
 
+  // Overline: the ribbon follows the road's cross-section profile, the surface the physics drives on
+  // (`evaluateSampleLateralHeightM`): crowned and cambered where the data says, not one flat plane per sample, which
+  // left the drawn road up to 14 cm off the wheels on RISE. Nine columns across, as the profile has
+  const RIBBON_COLS = 9;
   for (let i = 0; i <= n; i++) {
     const sample = samples[i % n];
     const halfW = sample.width * 0.5;
-    const leftPt = sample.position
-      .clone()
-      .addScaledVector(sample.binormal, -halfW);
-    const rightPt = sample.position
-      .clone()
-      .addScaledVector(sample.binormal, halfW);
-
-    trackPositions.push(leftPt.x, leftPt.y, leftPt.z);
-    trackPositions.push(rightPt.x, rightPt.y, rightPt.z);
-
-    trackNormals.push(sample.normal.x, sample.normal.y, sample.normal.z);
-    trackNormals.push(sample.normal.x, sample.normal.y, sample.normal.z);
-
     const vCoord = (i / n) * asphaltVRepeat;
-    trackUVs.push(0, vCoord);
-    trackUVs.push(1, vCoord);
-
+    for (let c = 0; c < RIBBON_COLS; c++) {
+      const u = c / (RIBBON_COLS - 1);
+      const lat = (u * 2 - 1) * halfW;
+      const p = sample.position.clone().addScaledVector(sample.binormal, lat);
+      p.y = evaluateSampleLateralHeightM(sample, lat);
+      trackPositions.push(p.x, p.y, p.z);
+      trackNormals.push(sample.normal.x, sample.normal.y, sample.normal.z);
+      trackUVs.push(u, vCoord);
+    }
     if (i < n) {
-      const base = i * 2;
-      trackIndices.push(base, base + 1, base + 2);
-      trackIndices.push(base + 1, base + 3, base + 2);
+      const base = i * RIBBON_COLS;
+      for (let c = 0; c < RIBBON_COLS - 1; c++) {
+        const a = base + c;
+        trackIndices.push(a, a + 1, a + RIBBON_COLS);
+        trackIndices.push(a + 1, a + RIBBON_COLS + 1, a + RIBBON_COLS);
+      }
     }
   }
 
@@ -978,6 +994,7 @@ export function buildCircuitScene(
   );
   trackGeom.setAttribute("uv", new THREE.Float32BufferAttribute(trackUVs, 2));
   trackGeom.setIndex(trackIndices);
+  trackGeom.computeVertexNormals();
 
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: createAsphaltTexture(),
@@ -1216,7 +1233,33 @@ export function buildCircuitScene(
   );
   runoffMesh.receiveShadow = true;
   applyTracksideWetness(runoffMesh.material, false, "paint");
-  fallbackGroup.add(runoffMesh);
+  // Overline: a modelled circuit's stand-in whose data carries its run-off, gravel and wall widths draws them as a
+  // Grade 1 circuit has them (f1-trackside.ts), in place of the one styled band and the coloured kerbs
+  // A generated circuit keeps its own sponsor-board barriers on the wall line: the trackside gives them a footing. Its
+  // land is built first (procedural-terrain.ts), so its walls reach down to the ground beside them
+  const realTrackside = hasTracksideData(samples);
+  const generatedLand =
+    realTrackside && proceduralOnly
+      ? buildProceduralLand({
+          id: track.id ?? `${track.totalLengthM}`,
+          samples,
+          wallOuterAt: tracksideWallAt,
+          pavedOuterAt: tracksidePavedAt,
+          light: mobileClassGpu(),
+          biome: "temperate",
+        })
+      : null;
+  let trackside: THREE.Group | null = null;
+  if (realTrackside) {
+    trackside = buildF1Trackside({
+      samples,
+      light: mobileClassGpu(),
+      wallStyle: proceduralOnly ? "footing" : "concrete",
+      accent: proceduralOnly ? accentFor(track.id ?? `${track.totalLengthM}`) : undefined,
+      groundAt: generatedLand?.heightAt,
+    });
+    fallbackGroup.add(trackside);
+  } else fallbackGroup.add(runoffMesh);
 
   kerbGeom.setAttribute(
     "position",
@@ -1240,7 +1283,7 @@ export function buildCircuitScene(
     })
   );
   applyTracksideWetness(kerbMesh.material, false, "paint");
-  fallbackGroup.add(kerbMesh);
+  if (!realTrackside) fallbackGroup.add(kerbMesh);
 
   // For circuits that have no 3D model, build the proving-ground turf and a single merged mesh of baked
   // librecorsa.org perimeter barriers, trackside hoarding boards and overhead gantries.
@@ -1257,22 +1300,32 @@ export function buildCircuitScene(
       if (s.position.z > maxZ) maxZ = s.position.z;
       if (s.position.y < minY) minY = s.position.y;
     }
-    const groundSpan = Math.max(maxX - minX, maxZ - minZ) + 1600;
-    const groundGeom = new THREE.PlaneGeometry(groundSpan, groundSpan);
-    groundGeom.rotateX(-Math.PI * 0.5);
-    const groundMesh = new THREE.Mesh(
-      groundGeom,
-      new THREE.MeshStandardMaterial({
-        map: createProceduralGroundTexture(),
-        roughness: 0.95,
-        metalness: 0,
-      })
-    );
-    groundMesh.position.set((minX + maxX) * 0.5, minY - 0.14, (minZ + maxZ) * 0.5);
-    groundMesh.receiveShadow = true;
-    fallbackGroup.add(groundMesh);
-    // Overline: grandstands, a pit building and woods round a circuit with no model of its own (visual only)
+    // Overline: land of its own when the data carries the trackside's widths (procedural-terrain.ts): hills round the
+    // circuit's own elevation, a lake, the venue standing on it. Else the flat proving-ground turf
     const pole = track.spawnGrid[0];
+    let groundAt: ((x: number, z: number) => number) | undefined;
+    let avoid: ((x: number, z: number) => boolean) | undefined;
+    if (generatedLand) {
+      fallbackGroup.add(generatedLand.group);
+      groundAt = generatedLand.heightAt;
+      avoid = generatedLand.inLake;
+    } else {
+      const groundSpan = Math.max(maxX - minX, maxZ - minZ) + 1600;
+      const groundGeom = new THREE.PlaneGeometry(groundSpan, groundSpan);
+      groundGeom.rotateX(-Math.PI * 0.5);
+      const groundMesh = new THREE.Mesh(
+        groundGeom,
+        new THREE.MeshStandardMaterial({
+          map: createProceduralGroundTexture(),
+          roughness: 0.95,
+          metalness: 0,
+        })
+      );
+      groundMesh.position.set((minX + maxX) * 0.5, minY - 0.14, (minZ + maxZ) * 0.5);
+      groundMesh.receiveShadow = true;
+      fallbackGroup.add(groundMesh);
+    }
+    // Overline: grandstands, a pit building and woods round a circuit with no model of its own (visual only)
     fallbackGroup.add(
       buildProceduralVenue({
         id: track.id ?? `${track.totalLengthM}`,
@@ -1280,6 +1333,8 @@ export function buildCircuitScene(
         totalLengthM: track.totalLengthM,
         wallOuterAt,
         groundY: minY - 0.14,
+        groundAt,
+        avoid,
         startS: pole && Number.isFinite(pole.s) ? pole.s : 0,
         light: mobileClassGpu(),
       })
@@ -1689,7 +1744,39 @@ export function buildCircuitScene(
     // The road edges a driver sees: across the track and 15 m beyond its sides (the run-off's own asphalt, the pit exit)
     samples.map((p) => ({ x: p.position.x, z: p.position.z, reach: p.width / 2 + 15 })),
     track.noShadowMeshes ?? [],
-    track.noShadowMaterials ?? []
+    track.noShadowMaterials ?? [],
+    // Overline: a circuit whose model is missing or sealed for this build gets procedural land, a lake and trees
+    // (procedural-terrain.ts) under its stand-in, instead of a road hanging over a flat plane
+    (scenery) => {
+      const foliageIndex = (track.sceneryUrls ?? []).findIndex((u) => /foliage/i.test(u));
+      const land = buildProceduralLand(
+        {
+          id: track.id ?? `${track.totalLengthM}`,
+          samples,
+          wallOuterAt: realTrackside ? tracksideWallAt : wallOuterAt,
+          pavedOuterAt: realTrackside ? tracksidePavedAt : undefined,
+          biome: "savanna",
+          foliageUrl: track.sceneryUrls?.[foliageIndex],
+          foliage: foliageIndex >= 0 ? scenery.then((files) => files[foliageIndex] ?? null) : undefined,
+          light: mobileClassGpu(),
+        },
+        () => {
+          land.group.updateMatrixWorld(true);
+          bumpStaticShadows();
+        }
+      );
+      fallbackGroup.add(land.group);
+      land.group.updateMatrixWorld(true);
+      // The trackside again, its walls and run-off edges now reaching down to the land beside them
+      if (trackside) {
+        fallbackGroup.remove(trackside);
+        trackside.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+        trackside = buildF1Trackside({ samples, light: mobileClassGpu(), wallStyle: "concrete", groundAt: land.heightAt });
+        fallbackGroup.add(trackside);
+        trackside.updateMatrixWorld(true);
+      }
+      bumpStaticShadows();
+    }
   );
 
   // The procedural stand-in is placed once

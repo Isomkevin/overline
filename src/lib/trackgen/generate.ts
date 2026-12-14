@@ -14,7 +14,8 @@
  *  3. Checks: the lap is scaled to the asked length; it must keep corners above a minimum radius, a main straight long
  *     enough for the grid, and every two stretches of road far enough apart for the road and a run-off between them.
  *     A layout that fails is drawn again from the next numbers of the same seed (deterministic).
- *  4. Dressing: racing line, a reference speed profile, kerbs, walls (tucked in wherever two stretches pass close),
+ *  4. Dressing: racing line, a reference speed profile, kerbs, run-off and gravel sized by each corner's speed, walls
+ *     (tucked in wherever two stretches pass close),
  *     sectors, checkpoints, grid, TV cameras, and gentle elevation if the spec asks for it.
  *
  * No three.js and no DOM, so the browser can generate a circuit on demand as well as the `tracks:generate` script.
@@ -682,14 +683,140 @@ function dress({ spec, name, place, samples, trace, scale, ro, speed, ys, clear,
   const drsEnd = Math.max(80, Math.min(runToT1 - 90, 600));
   const drsZones = [{ id: "DRS_1", detection: round((L - 300) / L, 4), start: round(20 / L, 4), end: round(drsEnd / L, 4) }];
 
+  // Trackside, as a Grade 1 circuit sizes it (FIA Appendix O's run-off follows the speed a car leaves the road at):
+  //  - the outside of every corner, from its braking zone to past its exit, gets paved run-off as wide as its entry
+  //    speed asks for; a corner braked hard into from high speed (a hairpin or medium corner after a straight) gets a
+  //    shorter paved strip and then a gravel trap, which stops a car that misses its braking point;
+  //  - the inside of a corner and the straights keep a narrow paved strip, then grass to the wall;
+  //  - the walls stand past all of it, with a few metres of grass, never closer than half way to another stretch of
+  //    road. Where the room runs out the gravel gives way first, then the paved run-off.
+  // Widths ramp in and out smoothly (a cosine over 30-40 m), as run-off is laid.
+  const DEFAULT_PAVED_M = 4;
+  const INSIDE_PAVED_M = 3;
+  const GRASS_M = 3;
+  const pavedL = new Float64Array(n).fill(DEFAULT_PAVED_M);
+  const pavedR = new Float64Array(n).fill(DEFAULT_PAVED_M);
+  const gravelL = new Float64Array(n);
+  const gravelR = new Float64Array(n);
+  /** Raise `arr` towards `value` over [a, b] (lap metres), ramping in over `rampIn` and out over `rampOut` */
+  const lay = (arr: Float64Array, a: number, b: number, value: number, rampIn: number, rampOut: number) => {
+    const span = wrapS(b - a);
+    for (let d = -rampIn; d <= span + rampOut; d += SAMPLE_SPACING_M) {
+      const w = d < 0 ? 0.5 - 0.5 * Math.cos((Math.PI * (d + rampIn)) / rampIn) : d > span ? 0.5 + 0.5 * Math.cos((Math.PI * (d - span)) / rampOut) : 1;
+      const i = at(a + d);
+      arr[i] = Math.max(arr[i], value * w);
+    }
+  };
+  for (const t of turns) {
+    const right = t.seg.angleDeg > 0;
+    // Entry speed: the fastest in the 250 m before the corner; apex: the slowest through it
+    let vEntry = 0;
+    for (let d = 0; d <= 250; d += SAMPLE_SPACING_M) vEntry = Math.max(vEntry, vKmh[at(t.startS - d)]);
+    let vApex = Infinity;
+    for (let d = 0; d <= wrapS(t.endS - t.startS); d += SAMPLE_SPACING_M) vApex = Math.min(vApex, vKmh[at(t.startS + d)]);
+    const drop = vEntry - vApex;
+    const outsidePaved = right ? pavedL : pavedR;
+    const outsideGravel = right ? gravelL : gravelR;
+    const insidePaved = right ? pavedR : pavedL;
+    lay(insidePaved, t.startS, t.endS, INSIDE_PAVED_M, 20, 20);
+    if (drop > 90) {
+      // Braked hard into: asphalt first, gravel beyond, through the braking zone and the apex
+      const paved = Math.min(12, Math.max(6, 6 + 0.05 * (vEntry - 80)));
+      const gravel = Math.min(18, Math.max(6, 6 + 0.06 * drop));
+      lay(outsidePaved, t.startS - 60, t.endS + 60, paved, 40, 40);
+      lay(outsideGravel, t.startS - 40, t.apexS + 30, gravel, 30, 40);
+    } else {
+      // Taken fast: wide asphalt, out past the exit where a car runs wide
+      const paved = Math.min(30, Math.max(6, 6 + 0.16 * (vEntry - 80)));
+      lay(outsidePaved, t.startS - 40, t.endS + 80, paved, 40, 40);
+    }
+  }
+  // Fit it all between the walls and the next stretch of road: the walls stand at most half way across, and the gravel
+  // then the paved run-off give way to keep the grass margin and the kerb's own strip
+  const wallLimitL = new Float64Array(n);
+  const wallLimitR = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    wallLimitL[i] = Math.max(half + MIN_RUNOFF_M, clear.left[i] / 2 - 1);
+    wallLimitR[i] = Math.max(half + MIN_RUNOFF_M, clear.right[i] / 2 - 1);
+  }
+  const fit = (paved: Float64Array, gravel: Float64Array, limit: Float64Array, insideTight: (i: number) => number) => {
+    const wall = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      // The wall's place: past the run-off and gravel with grass between, at least the default run-off out, tucked in at
+      // a tight apex, and never past the limit
+      // Inside a tight corner nothing reaches past the tucked-in wall: run-off laid further would fold over itself
+      // inside the corner's radius (a chicane's second turn, inside the first's outside run-off)
+      const want = Math.max(half + paved[i] + gravel[i] + GRASS_M, Math.min(half + RUNOFF_M, insideTight(i)));
+      wall[i] = Math.min(want, limit[i], insideTight(i));
+    }
+    // Smooth the wall line (never past its limit), then fit the surfaces inside it
+    const tmp = new Float64Array(n);
+    for (let pass = 0; pass < 6; pass++) {
+      for (let i = 0; i < n; i++) tmp[i] = 0.25 * wall[wrapIdx(i - 1, n)] + 0.5 * wall[i] + 0.25 * wall[wrapIdx(i + 1, n)];
+      for (let i = 0; i < n; i++) wall[i] = Math.min(Math.max(tmp[i], half + MIN_RUNOFF_M), limit[i], insideTight(i));
+    }
+    for (let i = 0; i < n; i++) {
+      const room = wall[i] - half - 1;
+      const g = Math.max(0, Math.min(gravel[i], room - Math.min(paved[i], 2)));
+      gravel[i] = g < 2 ? 0 : g;
+      paved[i] = Math.max(0, Math.min(paved[i], room - gravel[i]));
+    }
+    return wall;
+  };
+  // Inside a tight corner the wall is tucked in towards the apex, as before
+  const tightL = (i: number) => (samples[i].k < -1e-4 ? Math.max(half + 4, 0.65 / Math.abs(samples[i].k)) : Infinity);
+  const tightR = (i: number) => (samples[i].k > 1e-4 ? Math.max(half + 4, 0.65 / Math.abs(samples[i].k)) : Infinity);
+  // Where two stretches pass on a curve, half the centre-to-centre distance can still put one's wall past the other's:
+  // pull each wall back until it stands a metre clear of every other stretch's wall line, then fit the surfaces again
+  const lapM = n * SAMPLE_SPACING_M;
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    const wallsNow = [fit(new Float64Array(pavedL), new Float64Array(gravelL), wallLimitL, tightL), fit(new Float64Array(pavedR), new Float64Array(gravelR), wallLimitR, tightR)];
+    for (let i = 0; i < n; i++) {
+      for (const [sideIdx, sign] of [[0, -1], [1, 1]] as const) {
+        const a = samples[i];
+        const w = wallsNow[sideIdx][i];
+        const wx = a.x + a.rx * sign * w;
+        const wz = a.z + a.rz * sign * w;
+        for (let j = 0; j < n; j++) {
+          const along = Math.min(Math.abs(j - i) * SAMPLE_SPACING_M, lapM - Math.abs(j - i) * SAMPLE_SPACING_M);
+          if (along < 90) continue;
+          const b = samples[j];
+          const dx = wx - b.x;
+          const dz = wz - b.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 120) continue;
+          // the wall point's side of j and j's wall there
+          const lat = dx * b.rx + dz * b.rz;
+          const along2 = Math.abs(dx * b.tx + dz * b.tz);
+          if (along2 > SAMPLE_SPACING_M) continue;
+          const jWall = (lat < 0 ? wallsNow[0] : wallsNow[1])[j];
+          if (Math.abs(lat) < jWall + 1) {
+            const limit = sideIdx === 0 ? wallLimitL : wallLimitR;
+            const next = Math.max(half + MIN_RUNOFF_M, w - (jWall + 1 - Math.abs(lat)) - 0.5);
+            if (next < limit[i]) {
+              limit[i] = next;
+              moved = true;
+            }
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  const wallL = fit(pavedL, gravelL, wallLimitL, tightL);
+  const wallR = fit(pavedR, gravelR, wallLimitR, tightR);
+
   const nCams = Math.min(16, Math.max(6, Math.round(L / 300)));
   const cameras = Array.from({ length: nCams }, (_, c) => {
     const midS = ((c + 0.5) / nCams) * L;
     const p = samples[at(midS)];
     const look = samples[at(midS - 35)];
     const side = p.k >= 0 ? -1 : 1;
-    const camX = p.x + p.rx * side * (half + 13);
-    const camZ = p.z + p.rz * side * (half + 13);
+    // Outside the wall on the corner's outside, as a trackside camera stands
+    const camOut = (side < 0 ? wallL : wallR)[at(midS)] + 6;
+    const camX = p.x + p.rx * side * camOut;
+    const camZ = p.z + p.rz * side * camOut;
     const camY = ys[at(midS)] + 8;
     const lookY = ys[at(midS - 35)] + 1;
     const dx = look.x - camX;
@@ -725,34 +852,6 @@ function dress({ spec, name, place, samples, trace, scale, ro, speed, ys, clear,
     for (let i = a; i <= b; i++) outside[wrapIdx(i, n)] = 1;
   }
 
-  // Walls: the default run-off, tucked inside tight apexes, and never past half way to another stretch of road
-  const full = half + RUNOFF_M;
-  const least = half + MIN_RUNOFF_M;
-  const rawL = new Float64Array(n);
-  const rawR = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const k = samples[i].k;
-    rawL[i] = k < -1e-4 ? Math.min(full, Math.max(half + 4, 0.65 / Math.abs(k))) : full;
-    rawR[i] = k > 1e-4 ? Math.min(full, Math.max(half + 4, 0.65 / Math.abs(k))) : full;
-  }
-  const smooth = (arr: Float64Array, cap: Float64Array): Float64Array => {
-    const out = new Float64Array(arr);
-    const tmp = new Float64Array(n);
-    for (let pass = 0; pass < 6; pass++) {
-      for (let i = 0; i < n; i++) tmp[i] = 0.25 * out[wrapIdx(i - 1, n)] + 0.5 * out[i] + 0.25 * out[wrapIdx(i + 1, n)];
-      for (let i = 0; i < n; i++) out[i] = Math.min(tmp[i], cap[i]);
-    }
-    return out;
-  };
-  const capL = new Float64Array(n);
-  const capR = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    capL[i] = Math.max(least, Math.min(full, clear.left[i] / 2 - 1));
-    capR[i] = Math.max(least, Math.min(full, clear.right[i] / 2 - 1));
-  }
-  const wallL = smooth(Float64Array.from(rawL, (v, i) => Math.min(v, capL[i])), capL);
-  const wallR = smooth(Float64Array.from(rawR, (v, i) => Math.min(v, capR[i])), capR);
-
   const left: number[][] = [];
   const right: number[][] = [];
   const wallLeft: number[][] = [];
@@ -783,10 +882,10 @@ function dress({ spec, name, place, samples, trace, scale, ro, speed, ys, clear,
       zone: p.turn === 0 ? "straight" : "corner",
       kL: kL[i],
       kR: kR[i],
-      rL: round(wl - half, 2),
-      rR: round(wr - half, 2),
-      gL: 0,
-      gR: 0,
+      rL: round(pavedL[i], 2),
+      rR: round(pavedR[i], 2),
+      gL: round(gravelL[i], 2),
+      gR: round(gravelR[i], 2),
       wL: wl,
       wR: wr,
       roGt3: round(ro[i], 3),

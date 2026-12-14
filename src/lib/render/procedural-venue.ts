@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { TrackSamplePoint } from "@/types/f1";
 
 /**
@@ -30,8 +30,15 @@ export interface ProceduralVenueOptions {
   totalLengthM: number;
   /** Distance from the centre line to the outer face of the wall on a side (-1 left, +1 right) */
   wallOuterAt: (s: TrackSamplePoint, side: number) => number;
-  /** The stand-in's ground plane */
+  /** The stand-in's ground plane, where there is no land of its own (`groundAt`) */
   groundY: number;
+  /**
+   * Overline: the land's height at a point (procedural-terrain.ts), where the circuit has land of its own: each
+   * building stands on the ground under it, set a little into the slope, and each tree on its spot
+   */
+  groundAt?: (x: number, z: number) => number;
+  /** Where nothing may stand (the land's lake) */
+  avoid?: (x: number, z: number) => boolean;
   /** Where the start straight's pole slot sits (m along the lap) */
   startS: number;
   /** Fewer trees on a weak device */
@@ -182,6 +189,37 @@ function meshOf(b: Builder, material: THREE.Material, name: string): THREE.Mesh 
   return mesh;
 }
 
+/**
+ * A broadleaf crown in a unit sphere: three overlapping lobes, their surfaces pushed in and out by a few smooth bumps so
+ * no two read as the same sphere, shaded smooth. One geometry for every tree (instanced): each tree's own scale, turn
+ * and tint make the woods vary
+ */
+function crownGeometry(): THREE.BufferGeometry {
+  const lobes: [number, number, number, number][] = [
+    [0, 0.12, 0, 0.78],
+    [0.34, -0.12, 0.18, 0.62],
+    [-0.3, -0.06, -0.22, 0.6],
+  ];
+  const parts = lobes.map(([x, y, z, r], li) => {
+    const g = new THREE.IcosahedronGeometry(r, 2);
+    const pos = g.getAttribute("position") as THREE.BufferAttribute;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const d = v.clone().normalize();
+      const bump = 1 + 0.09 * Math.sin(d.x * 5.1 + li) * Math.sin(d.y * 4.3 + 2 * li) + 0.06 * Math.sin(d.z * 7.7 - li);
+      v.multiplyScalar(bump).add(new THREE.Vector3(x, y, z));
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    return g;
+  });
+  // Shared vertices (the icosahedra come unindexed), so the normals average across faces: smooth, not faceted
+  const merged = mergeVertices(mergeGeometries(parts.map((g) => g.deleteAttribute("uv") && g.deleteAttribute("normal")), false)!, 1e-4);
+  for (const g of parts) g.dispose();
+  merged.computeVertexNormals();
+  return merged;
+}
+
 export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
   const group = new THREE.Group();
   group.name = "OverlineProceduralVenue";
@@ -190,6 +228,26 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
   if (n < 8) return group;
   const rng = rngFor(o.id);
   const grid = new SampleGrid(samples, o.wallOuterAt);
+  const groundAt = o.groundAt ?? (() => o.groundY);
+  /**
+   * The lowest ground under a footprint, half a metre round it and every 3 m across it, less 0.3 m: its foot is set into
+   * the slope, never standing over a dip between two of the points looked at
+   */
+  const footY = (centre: THREE.Vector3, fwd: THREE.Vector3, right: THREE.Vector3, lengthM: number, depthM: number) => {
+    let low = Infinity;
+    const L = lengthM / 2 + 0.5;
+    const D = depthM / 2 + 0.5;
+    const nl = Math.max(2, Math.ceil((2 * L) / 3));
+    const nd = Math.max(2, Math.ceil((2 * D) / 3));
+    for (let a = 0; a <= nl; a++) {
+      for (let d = 0; d <= nd; d++) {
+        const u = -L + (2 * L * a) / nl;
+        const v = -D + (2 * D * d) / nd;
+        low = Math.min(low, groundAt(centre.x + fwd.x * u + right.x * v, centre.z + fwd.z * u + right.z * v));
+      }
+    }
+    return low - 0.3;
+  };
   const at = (s: number) => samples[Math.floor((((s % o.totalLengthM) + o.totalLengthM) % o.totalLengthM) / o.totalLengthM * n) % n];
 
   const concrete: Builder = { parts: [] };
@@ -215,6 +273,7 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
       for (const d of [-1, 1]) {
         const p = centre.clone().addScaledVector(fwd, (a * lengthM) / 2).addScaledVector(right, (side * d * depthM) / 2);
         if (!grid.clear(p.x, p.z, gapM * 0.6)) return null;
+        if (o.avoid?.(p.x, p.z)) return null;
       }
     }
     for (const f of footprints) if (Math.hypot(f.x - centre.x, f.z - centre.z) < f.r + Math.max(lengthM, depthM) / 2) return null;
@@ -222,7 +281,8 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
     // yaw: the building's local +X along the track, local +Z away from it
     const yaw = Math.atan2(-fwd.z, fwd.x);
     const away = right.clone().multiplyScalar(side);
-    return { centre, fwd, away, yaw, baseY: Math.max(o.groundY, c.position.y - 0.3), roadY: c.position.y };
+    const groundY = o.groundAt ? footY(centre, fwd, right, lengthM, depthM) : o.groundY;
+    return { centre, fwd, away, yaw, groundY, baseY: Math.max(groundY, c.position.y - 0.3), roadY: c.position.y };
   };
 
   /** Tiered seats rising away from the track, a roof over the back rows */
@@ -230,8 +290,7 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
     const depth = rows * 1.0 + 2;
     const p = place(s, side, lengthM, depth, 7);
     if (!p) return false;
-    const { centre, away, yaw, baseY } = p;
-    const groundY = o.groundY;
+    const { centre, away, yaw, baseY, groundY } = p;
     // a solid plinth from the ground to the first row
     const plinth = Math.max(0.6, baseY - groundY + 1.2);
     const near = centre.clone().addScaledVector(away, -depth / 2);
@@ -262,19 +321,24 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
   for (const len of [180, 140, 100, 70]) {
     const p = place(startS + 30, pitSide, len, 16, 14);
     if (!p) continue;
-    const { centre, away, yaw, fwd } = p;
-    const h = 8.5;
-    addBox(concrete, centre.x, o.groundY + h / 2, centre.z, len, h, 16, yaw);
-    solid(centre.x, centre.z, len, 16, yaw, o.groundY, o.groundY + h);
-    // its front: doors and the glass band, on a thin skin facing the track
+    const { centre, away, yaw, fwd, roadY } = p;
+    // Its floor at the pit lane's level, its walls down into the ground under it
+    const g = p.groundY;
+    const top = Math.max(roadY, g + 0.3) + 8.5;
+    const h = top - g;
+    addBox(concrete, centre.x, g + h / 2, centre.z, len, h, 16, yaw);
+    solid(centre.x, centre.z, len, 16, yaw, g, top);
+    // its front: doors and the glass band, on a thin skin facing the track, from the floor up
     const face = centre.clone().addScaledVector(away, -8.05);
-    addBox(fronts, face.x, o.groundY + h / 2, face.z, len, h, 0.1, yaw, 8.5);
-    addBox(roofs, centre.x, o.groundY + h + 0.25, centre.z, len + 1.5, 0.5, 17.5, yaw);
+    addBox(fronts, face.x, top - 4.25, face.z, len, 8.5, 0.1, yaw, 8.5);
+    if (h > 8.6) addBox(concrete, face.x, g + (h - 8.5) / 2, face.z, len, h - 8.5, 0.12, yaw);
+    addBox(roofs, centre.x, top + 0.25, centre.z, len + 1.5, 0.5, 17.5, yaw);
     // the race control tower at one end
     const tower = centre.clone().addScaledVector(fwd, len / 2 - 8);
-    addBox(concrete, tower.x, o.groundY + 9, tower.z, 12, 18, 12, yaw);
-    solid(tower.x, tower.z, 12, 12, yaw, o.groundY, o.groundY + 18);
-    addBox(fronts, tower.clone().addScaledVector(away, -6.05).x, o.groundY + 14, tower.clone().addScaledVector(away, -6.05).z, 12, 6, 0.1, yaw, 8.5);
+    const towerTop = top + 9.5;
+    addBox(concrete, tower.x, g + (towerTop - g) / 2, tower.z, 12, towerTop - g, 12, yaw);
+    solid(tower.x, tower.z, 12, 12, yaw, g, towerTop);
+    addBox(fronts, tower.clone().addScaledVector(away, -6.05).x, towerTop - 4, tower.clone().addScaledVector(away, -6.05).z, 12, 6, 0.1, yaw, 8.5);
     break;
   }
   for (const len of [160, 120, 80]) if (grandstand(startS - 20, -pitSide, len, 12)) break;
@@ -343,22 +407,23 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
     return a + (b - a) * sz;
   };
   const wanted = o.light ? 450 : 1100;
-  const trees: { x: number; z: number; h: number; tone: number }[] = [];
+  const trees: { x: number; y: number; z: number; h: number; tone: number }[] = [];
   for (let tries = 0; tries < wanted * 12 && trees.length < wanted; tries++) {
     const x = minX + rng() * (maxX - minX);
     const z = minZ + rng() * (maxZ - minZ);
     const w = woods(x, z);
     if (w < 0.52 || rng() > (w - 0.52) * 3.2) continue;
     if (!grid.clear(x, z, 22)) continue;
+    if (o.avoid?.(x, z)) continue;
     if (footprints.some((f) => Math.hypot(f.x - x, f.z - z) < f.r + 4)) continue;
-    trees.push({ x, z, h: 7 + rng() * 9, tone: rng() });
+    trees.push({ x, y: groundAt(x, z) - 0.15, z, h: 7 + rng() * 9, tone: rng() });
   }
   if (trees.length) {
     const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 1, 6);
     trunkGeo.translate(0, 0.5, 0);
-    const crownGeo = new THREE.IcosahedronGeometry(1, 1);
+    const crownGeo = crownGeometry();
     const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 1 }), trees.length);
-    const crowns = new THREE.InstancedMesh(crownGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), trees.length);
+    const crowns = new THREE.InstancedMesh(crownGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }), trees.length);
     trunks.name = "Venue_TreeTrunks";
     crowns.name = "Venue_TreeCrowns";
     const m = new THREE.Matrix4();
@@ -368,12 +433,12 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
     const colour = new THREE.Color();
     trees.forEach((t, i) => {
       // the trunk (0.28 m at its foot, a little more for the roots)
-      colliders.posts.push({ x: t.x, z: t.z, r: 0.35, y0: o.groundY, y1: o.groundY + t.h * 0.45 });
+      colliders.posts.push({ x: t.x, z: t.z, r: 0.35, y0: t.y, y1: t.y + t.h * 0.45 });
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.tone * Math.PI * 2);
-      m.compose(v.set(t.x, o.groundY, t.z), q, sc.set(1, t.h * 0.45, 1));
+      m.compose(v.set(t.x, t.y, t.z), q, sc.set(1, t.h * 0.45, 1));
       trunks.setMatrixAt(i, m);
       const r = t.h * (0.26 + t.tone * 0.08);
-      m.compose(v.set(t.x, o.groundY + t.h * 0.62, t.z), q, sc.set(r, t.h * 0.42, r));
+      m.compose(v.set(t.x, t.y + t.h * 0.62, t.z), q, sc.set(r, t.h * 0.42, r));
       crowns.setMatrixAt(i, m);
       // conifers darker and bluer, broadleaf lighter: one hue range across the woods
       colour.setHSL(0.24 + t.tone * 0.09, 0.42 + t.tone * 0.12, 0.2 + (1 - t.tone) * 0.1);
