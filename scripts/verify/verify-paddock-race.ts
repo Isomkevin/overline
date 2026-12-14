@@ -57,7 +57,7 @@ async function main() {
   check("levels are capped at 5", devEffect({ aero: 99, mechanical: 1, power: 1, reliability: 1 }).skillDelta === -SKILL_PER_LEVEL * 4);
   check("the line names the effect", /skill points slower/.test(devEffectLine(dev)) && /less damage/.test(devEffectLine(dev)));
   check("no upgrades: the line says so", /No upgrades yet/.test(devEffectLine(base)));
-  const plan = { aiSkill: 70, damage: "full" as const, laps: 10 };
+  const plan: { aiSkill: number; damage: "off" | "reduced" | "full"; laps: number } = { aiSkill: 70, damage: "full", laps: 10 };
   check("no brief: the plan as it was", withPaddock(plan, null) === plan);
 
   // ── The active career's own save ──

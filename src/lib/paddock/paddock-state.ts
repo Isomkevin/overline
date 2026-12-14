@@ -16,6 +16,21 @@ import { readMemory } from "@/lib/ai/overlord/overlord-memory";
 import { weaknessOf } from "@/lib/ai/overlord/player-model";
 import { TRACKS, getTrackInfo } from "@/lib/track-registry";
 import { rulebook } from "./rulebook";
+import { t } from "@/i18n/runtime";
+
+/** A series as the career screen names it ("GT3 Europe"), not its id made readable ("Gt 3 (Europe)") */
+function seriesLabel(family: string, region?: string): string {
+  const name = (key: string, fallback: string) => {
+    try {
+      const v = t(key as Parameters<typeof t>[0]);
+      return v && v !== key ? v : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const base = name(`menu.career.series.${family}`, humanize(family));
+  return region ? `${base} ${name(`menu.career.region.${region}`, humanize(region))}` : base;
+}
 
 export type StaffId = "td" | "strategist" | "loophole" | "stewards";
 
@@ -102,7 +117,7 @@ function fromCareer(run: CareerRun, driver: PaddockContext["driver"]): PaddockCo
     demo: false,
     careerId: run.id,
     team: "Overline Racing",
-    series: series ? humanize(series.family) + (series.region ? ` (${humanize(series.region)})` : "") : season.seriesId,
+    series: series ? seriesLabel(series.family, series.region) : season.seriesId,
     car: String(season.settings.car),
     season: { round: done.length + (next !== null ? 1 : 0), of: circuits.length, attempt: season.attempt },
     championship: {

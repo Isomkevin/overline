@@ -42,7 +42,7 @@ export function loadCircuit(trackId: string): { track: BuiltTrackData; root: THR
 }
 
 /** A car as the game sets one up, on its autopilot (a player who drives the line, blind to traffic) */
-export function autopilotCar(vehicle: VehicleModelId, track: BuiltTrackData, root: THREE.Object3D): SimulatorCar {
+export function autopilotCar(vehicle: VehicleModelId, track: BuiltTrackData, root: THREE.Object3D | null): SimulatorCar {
   const car = vehicleModelSpec(vehicle).createSim(track, root);
   car.assistPreset = 'semi_pro';
   car.autoGearbox = true;
@@ -221,7 +221,8 @@ export class RoomRaceHarness {
 
   constructor(
     readonly track: BuiltTrackData,
-    readonly root: THREE.Object3D,
+    /** The circuit's model, or null where there is none (the cars drive the track data's surface, as the game's stand-in) */
+    readonly root: THREE.Object3D | null,
     readonly opts: RoomRaceOptions,
   ) {
     const clock = () => this.nowMs;
