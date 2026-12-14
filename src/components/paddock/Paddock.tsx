@@ -34,6 +34,7 @@ import {
   type StaffId,
 } from "@/lib/paddock/paddock-state";
 import { PADDOCK_CSS } from "./paddock-css";
+import { devEffectLine } from "@/lib/paddock/paddock-race";
 
 interface MemoView {
   text: string;
@@ -55,13 +56,30 @@ export function Paddock() {
   const rules = useMemo(() => rulebook(), []);
   const ai = useMemo(() => (typeof window === "undefined" ? null : loadPlayerSettings().audio.engineerAi), []);
 
-  useEffect(() => {
+  /** The season as the game has it now, and the rounds raced since: prize money, hearings, protests */
+  const sync = useCallback(() => {
     const c = paddockContext();
     setCtx(c);
     const s = catchUp(loadPaddock(c), c);
     savePaddock(s);
+    saveRef.current = s;
     setSave(s);
   }, []);
+  useEffect(() => sync(), [sync]);
+  // In sync with the game: a round finished in another tab (the career's save, or the round's log, changes), or the
+  // player coming back to this one
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === "overline.paddock" || /career/i.test(e.key)) sync();
+    };
+    const onFocus = () => document.visibilityState === "visible" && sync();
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [sync]);
 
   const commit = (s: PaddockSave) => {
     saveRef.current = s;
@@ -302,6 +320,17 @@ export function Paddock() {
           </Sheet>
 
           <div className="flex min-w-0 flex-col gap-3">
+            <Card title="On the car" description="What the upgrades do in the next career round">
+              <div className="grid grid-cols-2 gap-2">
+                {(["aero", "mechanical", "power", "reliability"] as const).map((k) => (
+                  <Well key={k} className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+                    <span className="truncate text-[12px] font-semibold capitalize text-lc-fog">{k}</span>
+                    <span className="lc-h3 m-0 shrink-0">L{save.dev[k]}</span>
+                  </Well>
+                ))}
+              </div>
+              <p className="lc-hint m-0 mt-2">{devEffectLine(save.dev)}</p>
+            </Card>
             <Card title="Race plans">
               {save.plans.length ? (
                 save.plans.slice(0, 3).map((p) => <Line key={p.trackId} left={p.circuit} right={p.text} />)
@@ -310,7 +339,7 @@ export function Paddock() {
               )}
               {save.plays.length > 0 && (
                 <Well className="mt-2 flex flex-col gap-1 p-2.5">
-                  <span className="pd-label">Plays in use</span>
+                  <span className="pd-label">Plays in use · watched on track</span>
                   {save.plays.map((p) => (
                     <Line key={p.ref} left={p.ref} right={`${p.title} · ${Math.round(p.risk * 100)}% risk`} />
                   ))}

@@ -57,6 +57,7 @@ import { accountActions } from "@/lib/account/account-store";
 import type { PlayerSettings } from "@/lib/settings/player-settings";
 import type { PitTelemetry, RaceResultEntry, RaceStatus } from "@/types/f1";
 import type { CareerSummary } from "./career-screen-types";
+import { paddockBrief, recordPaddockRound, withPaddock } from "@/lib/paddock/paddock-race";
 
 type DriveMode = "race" | "test";
 
@@ -75,6 +76,8 @@ let careerDrive: {
   lapsLed: number;
   lastLap: number;
   recorded: boolean;
+  /** A round's plays from the Paddock watched for on track */
+  paddockPlays?: string[];
   /** A test day's: its circuit and car, the show told of it, and the reference lap its target comes from */
   test: { trackId: string; car: CarId; show: ShowContext; ref: ReferenceLap; targetMs: number | null } | null;
 } | null = null;
@@ -200,6 +203,9 @@ export function useCareerDrive(d: CareerDriveDeps) {
       });
       drive.recorded = true;
       setRoundRecorded(true);
+      // What the car did with the Paddock's plays goes to the Paddock with the result (its protests need a play used)
+      const watched = (drive.paddockPlays ?? []).slice();
+      if (watched.length) recordPaddockRound(run.id, plan.roundIndex, watched, d.session?.paddockPlaysUsed() ?? []);
       const season = next.season;
       const result = season?.rounds[plan.roundIndex];
       if (!season || !result) return;
@@ -270,7 +276,9 @@ export function useCareerDrive(d: CareerDriveDeps) {
         test = { trackId: testAt.trackId, car: season.settings.car, show, ref, targetMs };
       }
       session.preRaceShow.arm(plan && conditions ? showContextOf(run, plan, profile, conditions) : (test?.show ?? null), SHOW_CUE_MARKERS);
-      careerDrive = { runId, mode, plan, ownCar, lapsLed: 0, lastLap: 0, recorded: false, test };
+      // The Paddock's part in a round: its plan and plays for the briefing, the upgrades on the car against the field
+      const brief = plan ? paddockBrief(plan.trackId, run.id) : null;
+      careerDrive = { runId, mode, plan, ownCar, lapsLed: 0, lastLap: 0, recorded: false, test, paddockPlays: brief?.plays.map((p) => p.ref) };
       setDriving(true);
       setRoundRecorded(false);
       // Saved as under way: leaving it without a result later is settled, not forgotten
@@ -287,7 +295,7 @@ export function useCareerDrive(d: CareerDriveDeps) {
         opponents: plan.drivers.length,
         grid: "back",
         aiGrid: "qualifying",
-        damage: plan.damage,
+        damage: withPaddock(plan, brief).damage,
         startMode: "standing",
         aggression: "normal",
         rulePreset: "auto",
@@ -298,8 +306,9 @@ export function useCareerDrive(d: CareerDriveDeps) {
       const drivers = plan.drivers.map((x) => rivalAsDriver(run.rivals.find((r) => r.id === x.id)!, profile.code));
       session.setRaceOverride({
         setup,
-        skill: plan.aiSkill,
+        skill: withPaddock(plan, brief).aiSkill,
         drivers,
+        paddock: brief,
         // A restart is a mulligan: none left, no restart
         onRestart: () => {
           const cur = careerDrive;

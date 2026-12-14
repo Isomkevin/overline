@@ -119,6 +119,8 @@ export interface BriefingState {
   trial?: TrialFacts;
   /** The race plan the team principal adopted in the Paddock for this circuit */
   paddockPlan?: string;
+  /** A career round's word from the Paddock: the upgrades on the car, the plays in use, hearings pending */
+  paddockNotes?: string[];
 }
 
 export interface DebriefState {
@@ -133,6 +135,8 @@ export interface DebriefState {
   penaltiesS?: number;
   battles: { code: string; name: string; youAhead: boolean }[];
   trial?: TrialFacts;
+  /** A career round's: what goes back to the Paddock (prize money, hearings, the plays used) */
+  paddockNotes?: string[];
 }
 
 export type BroadcastState = BriefingState | DebriefState;
@@ -149,6 +153,7 @@ export function briefingState(o: {
   nemesis: Rival | null;
   trial?: TrialFacts;
   paddockPlan?: string | null;
+  paddockNotes?: string[];
 }): BriefingState {
   const race = o.t.race;
   const st: RaceStandingEntry[] = race?.standings ?? [];
@@ -190,6 +195,7 @@ export function briefingState(o: {
     rivals,
     trial: o.trial,
     paddockPlan: o.paddockPlan ?? undefined,
+    paddockNotes: o.paddockNotes?.length ? o.paddockNotes : undefined,
   };
 }
 
@@ -314,7 +320,8 @@ export function gameBriefing(s: BriefingState): string {
   const stats = [s.laps ? `Stat("Laps", ${q(String(s.laps))})` : "", s.grid ? `Stat("Grid", ${q(`P${s.grid.position}`)})` : "", s.grid ? `Stat("Field", ${q(String(s.grid.of))})` : "", s.compound ? `Stat("Tyres", ${q(s.compound)})` : ""].filter(Boolean);
   if (stats.length >= 2) lines.push(`st = Stats([${stats.join(", ")}])`);
   if (s.paddockPlan) lines.push(`pl = Headline(${q(`Plan from the Paddock: ${s.paddockPlan}`)}, "good")`);
-  if (!s.trial && !s.paddockPlan) lines.push(`n = Note(${q(c.rainPct && c.rainPct > 10 ? "Wet out there: be gentle on the first lap and mind the paint." : "Clean start, then settle into a rhythm. Tyres come in after two laps.")})`);
+  if (s.paddockNotes?.length) lines.push(`pn = Note(${q(s.paddockNotes.join(" "))})`);
+  if (!s.trial && !s.paddockPlan && !s.paddockNotes?.length) lines.push(`n = Note(${q(c.rainPct && c.rainPct > 10 ? "Wet out there: be gentle on the first lap and mind the paint." : "Clean start, then settle into a rhythm. Tyres come in after two laps.")})`);
   return program("briefing", title, sub || "Race", voice, lines, extra);
 }
 
@@ -341,6 +348,7 @@ export function gameDebrief(s: DebriefState): string {
     s.penaltiesS ? `Stat("Penalties", ${q(`+${s.penaltiesS}`)}, "s", "urgent")` : "",
   ].filter(Boolean);
   if (stats.length >= 2) lines.push(`st = Stats([${stats.slice(0, 4).join(", ")}])`);
+  if (s.paddockNotes?.length) lines.push(`pd = Note(${q(`For the Paddock: ${s.paddockNotes.join(" ")}`)})`);
   if (!s.trial) {
     const b = s.battles[0];
     lines.push(`n = Note(${q(b ? `${b.youAhead ? "You came out ahead of" : "You lost the fight with"} ${b.name}. ${s.sectorLossS ? "Work on the sector in red." : ""}` : "Good data from that one. We'll look at it before the next race.")})`);

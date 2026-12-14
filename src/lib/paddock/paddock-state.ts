@@ -36,7 +36,7 @@ export interface PaddockContext {
   championship: { position: number; of: number; points: number; leaderPoints: number; promotionTop: number };
   nextRound?: { trackId: string; circuit: string; laps: number; stopsRequired: number; lengthKm: number; openWheel: boolean };
   lastRound?: { circuit: string; position: number; grid: number; points: number; penaltyS: number; lapsLed: number; fastestLap: boolean; dnf: boolean };
-  rounds: { circuit: string; position: number | null; penaltyS: number }[];
+  rounds: { circuit: string; position: number | null; penaltyS: number; dnf?: boolean }[];
   rivals: { code: string; name: string; points: number; position: number; pace: number; aggression: number }[];
   driver: { weakness: string; weakBand?: "slow" | "medium" | "fast"; corners?: Record<string, number>; consistency?: number; trials: number; trialsBeaten: number; nemesis?: string };
 }
@@ -125,7 +125,7 @@ function fromCareer(run: CareerRun, driver: PaddockContext["driver"]): PaddockCo
           dnf: last.r!.dnf,
         }
       : undefined,
-    rounds: season.rounds.map((r, i) => ({ circuit: getTrackInfo(circuits[i]).name, position: r?.position ?? null, penaltyS: r?.penaltyS ?? 0 })),
+    rounds: season.rounds.map((r, i) => ({ circuit: getTrackInfo(circuits[i]).name, position: r?.position ?? null, penaltyS: r?.penaltyS ?? 0, dnf: r?.dnf || undefined })),
     rivals: standings
       .filter((s) => s.who !== "me")
       .slice(0, 6)
@@ -213,6 +213,8 @@ export interface PaddockSave {
   hearings: Hearing[];
   memos: Partial<Record<StaffId, { at: number; program: string; decided?: string }>>;
   roundsSeen: number;
+  /** Per career round (by its index): the plays watched for on track and the ones the car used (play-watch.ts) */
+  raceLog?: Record<string, { watched: string[]; used: { ref: string; evidence: string }[] }>;
 }
 
 const KEY = "overline.paddock";
@@ -246,7 +248,9 @@ export function savePaddock(s: PaddockSave): void {
   try {
     const raw = localStorage.getItem(KEY);
     const all = raw ? (JSON.parse(raw) as Record<string, PaddockSave>) : {};
-    all[s.careerId] = s;
+    // The race writes its rounds' log straight to storage (paddock-race.ts): an open Paddock's older copy keeps it
+    const stored = all[s.careerId];
+    all[s.careerId] = stored?.raceLog ? { ...s, raceLog: { ...stored.raceLog, ...(s.raceLog ?? {}) } } : s;
     localStorage.setItem(KEY, JSON.stringify(all));
   } catch {}
 }
@@ -260,12 +264,20 @@ export function resetPaddock(careerId: string): void {
   } catch {}
 }
 
-/** The plan adopted for a circuit, for the race briefing; null when none */
-export function paddockPlanFor(trackId: string): string | null {
+/** The plan adopted for a circuit, for the race briefing; null when none. The active career's own plans only (the
+ * demo season's when no career is under way): another career's plan for the same circuit isn't this team's */
+export function paddockPlanFor(trackId: string, careerId?: string | null): string | null {
   try {
     const raw = localStorage.getItem(KEY);
     const all = raw ? (JSON.parse(raw) as Record<string, PaddockSave>) : {};
-    const plans = Object.values(all).flatMap((s) => s.plans.filter((p) => p.trackId === trackId));
+    let id = careerId;
+    if (id === undefined) {
+      const career = loadCareerSave();
+      const run = career.runs.find((r) => r.id === career.activeId && r.season);
+      id = run ? run.id : "demo";
+    }
+    if (!id) return null;
+    const plans = (all[id]?.plans ?? []).filter((p) => p.trackId === trackId);
     plans.sort((a, b) => b.at - a.at);
     return plans[0]?.text ?? null;
   } catch {
@@ -343,21 +355,38 @@ export function decide(s: PaddockSave, ctx: PaddockContext, staff: StaffId, d: D
  * adopted for that round may draw a rival's protest (its risk, less the stewards' trust)
  */
 export function catchUp(s: PaddockSave, ctx: PaddockContext): PaddockSave {
-  const raced = ctx.rounds.filter((r) => r.position !== null);
+  const raced = ctx.rounds.map((r, round) => ({ ...r, round })).filter((r) => r.position !== null);
   if (raced.length <= s.roundsSeen) return s;
   const next: PaddockSave = { ...s, hearings: [...s.hearings], ledger: [...s.ledger] };
   for (let i = s.roundsSeen; i < raced.length; i++) {
     const r = raced[i];
-    const prize = r.position !== null ? Math.max(0, 200 - (r.position - 1) * 25) : 0;
+    const prize = r.position !== null && !r.dnf ? prizeK(r.position) : 0;
     if (prize) next.ledger.unshift({ at: Date.now(), who: "you", text: `Prize money, ${r.circuit}: P${r.position}`, amountK: prize });
     next.budgetK += prize;
     if (r.penaltyS > 0)
       next.hearings.unshift({ id: `h${Date.now().toString(36)}${i}`, at: Date.now(), title: `Review: +${r.penaltyS} s at ${r.circuit}`, by: "Race control", against: "you", status: "pending" });
+    // A play is protested only if the car used it, as watched on track; a round raced before the watch (or outside the
+    // game's career drive) falls back to the play's own risk
+    const log = s.raceLog?.[String(r.round)];
     for (const p of s.plays) {
-      const chance = Math.max(0, p.risk - (s.reputation - 50) / 250);
-      if (seeded(`${s.careerId}:${i}:${p.ref}`) < chance) {
-        const rival = ctx.rivals[Math.floor(seeded(`${p.ref}:${i}`) * Math.max(1, ctx.rivals.length))]?.code ?? "a rival";
-        next.hearings.unshift({ id: `h${Date.now().toString(36)}${p.ref}${i}`, at: Date.now(), title: `${rival} protests your ${p.ref} play at ${r.circuit}`, by: rival, against: "you", ref: p.ref, status: "pending" });
+      const use = log?.used.find((u) => u.ref === p.ref);
+      if (log && (!log.watched.includes(p.ref) || !use)) {
+        if (log.watched.includes(p.ref)) next.ledger.unshift({ at: Date.now(), who: "you", text: `${p.ref} not used at ${r.circuit}: nothing to protest` });
+        continue;
+      }
+      // Evidence on the table makes a protest likelier than the risk on paper
+      const chance = Math.max(0, Math.min(0.9, p.risk * (use ? 1.5 : 1)) - (s.reputation - 50) / 250);
+      if (seeded(`${s.careerId}:${r.round}:${p.ref}`) < chance) {
+        const rival = ctx.rivals[Math.floor(seeded(`${p.ref}:${r.round}`) * Math.max(1, ctx.rivals.length))]?.code ?? "a rival";
+        next.hearings.unshift({
+          id: `h${Date.now().toString(36)}${p.ref}${i}`,
+          at: Date.now(),
+          title: `${rival} protests your ${p.ref} play at ${r.circuit}${use ? `: ${use.evidence}` : ""}`,
+          by: rival,
+          against: "you",
+          ref: p.ref,
+          status: "pending",
+        });
       }
     }
   }
@@ -385,5 +414,8 @@ function seeded(key: string): number {
   for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
   return ((h >>> 0) % 10000) / 10000;
 }
+
+/** Prize money for a finishing place (€k) */
+export const prizeK = (position: number) => Math.max(0, 200 - (position - 1) * 25);
 
 export const fmtK = (k: number) => (Math.abs(k) >= 1000 ? `€${(k / 1000).toFixed(2)}M` : `€${Math.round(k)}k`);

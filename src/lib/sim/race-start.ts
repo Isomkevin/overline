@@ -108,6 +108,8 @@ export class JumpStartWatch {
   private bigJump = false;
   private startPosition: number | null = null;
   private judged = false;
+  /** The furthest the car went up the road while held, this start (m): kept after the lights, until `reset` */
+  private creptM = 0;
 
   get jumped(): boolean {
     return this.jumpedNow;
@@ -123,7 +125,13 @@ export class JumpStartWatch {
     return this.bigJump;
   }
 
+  /** How far the car crept off its spot while held at the last start (m), short of a jump or not */
+  get creepM(): number {
+    return this.creptM;
+  }
+
   reset(): void {
+    this.creptM = 0;
     this.movedM = 0;
     this.spotM = null;
     this.jumpedNow = false;
@@ -158,6 +166,7 @@ export class JumpStartWatch {
       this.movedM += speedMs * Math.max(0, dtS);
     }
     const ahead = Math.max(0, this.movedM);
+    this.creptM = Math.max(this.creptM, ahead);
     if (this.jumpedNow) {
       if (ahead >= BIG_JUMP_M || (position !== undefined && this.startPosition !== null && position < this.startPosition)) this.bigJump = true;
       return null;

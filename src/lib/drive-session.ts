@@ -24,6 +24,8 @@ import { nemesisOf } from "@/lib/ai/overlord/overlord-memory";
 import { moodOf, verdictLine as overlordVerdictLine } from "@/lib/ai/overlord/overlord-persona";
 import { getTrackInfo } from "@/lib/track-registry";
 import { paddockPlanFor } from "@/lib/paddock/paddock-state";
+import { briefingPaddockLines, debriefPaddockLines, type PaddockBrief } from "@/lib/paddock/paddock-race";
+import { PlayWatch, type PlayUse } from "@/lib/paddock/play-watch";
 import { PitWallUi, type PitWallOrder } from "@/lib/ai/pit-wall/pit-wall-ui";
 import { FlagCues } from "@/lib/sim/flag-cues";
 import { text as tx } from "@/lib/text";
@@ -496,6 +498,8 @@ export interface RaceOverride {
   drivers: AiDriverDef[];
   /** Asked before a restart: false and the race is not restarted (a career's restart costs a mulligan) */
   onRestart?: () => boolean;
+  /** A career round's part from the Paddock: the plan, the upgrades and the plays watched for (paddock-race.ts) */
+  paddock?: PaddockBrief | null;
 }
 
 export type SessionRace =
@@ -1055,6 +1059,8 @@ export class DriveSession {
   readonly fitRecommendedTyre: (newConditions: boolean) => void;
   /** A career round's own race setup, skill and drivers (null: the player's own again) */
   readonly setRaceOverride: (override: RaceOverride | null) => void;
+  /** The Paddock's grey-area plays the car actually used in this career round, with what it did (play-watch.ts) */
+  readonly paddockPlaysUsed: () => PlayUse[];
   /** The race setup the next start uses: the override's, else the player's */
   readonly raceSetup: () => RaceSetup;
   /** Whether the race may be restarted now (asks the override, which may spend something on it) */
@@ -1439,6 +1445,16 @@ export class DriveSession {
     // Controller input events where the browser has them (gamepad-events.ts), else polling as always
     setGamepadEvents(settings.gamepadEvents);
     let raceOverride: RaceOverride | null = null;
+    /** Watches a career round for the plays the Paddock adopted; renewed at every start of the round */
+    let playWatch: PlayWatch | null = null;
+    let playStartHeld = false;
+    let playStartRead = false;
+    const newPlayWatch = () => {
+      const plays = raceOverride?.paddock?.plays ?? [];
+      playWatch = plays.length ? new PlayWatch(plays.map((p) => p.ref)) : null;
+      playStartHeld = false;
+      playStartRead = false;
+    };
     const raceSetupNow = (): RaceSetup => raceSetupFor(raceOverride?.setup ?? settings.race, this.currentRace);
     const aiSkillNow = (): number => raceOverride?.skill ?? settings.aiSkill;
     /**
@@ -1476,10 +1492,12 @@ export class DriveSession {
     };
     this.setRaceOverride = (override) => {
       raceOverride = override;
+      newPlayWatch();
       // The spare field was built for the player's own race
       aiFieldSpare = null;
       workerPrepared = null;
     };
+    this.paddockPlaysUsed = () => playWatch?.used ?? [];
     this.raceSetup = raceSetupNow;
     this.allowRestart = () => !raceOverride?.onRestart || raceOverride.onRestart();
     let keyLookup = buildKeyLookup(settings.keys);
@@ -5195,6 +5213,7 @@ export class DriveSession {
       if (reason === "race") localContactSafety.clearSpawnProtection();
       else localContactSafety.armSpawnProtection(performance.now());
       jumpWatch.reset();
+      if (reason === "race") newPlayWatch();
       rollingSpeedWatch.reset();
       wasRollingFormation = false;
       reactionWatch.reset();
@@ -5711,13 +5730,18 @@ export class DriveSession {
           rivals: mem.rivals,
           nemesis: nemesisOf(mem),
           trial: trialFacts(),
-          paddockPlan: paddockPlanFor(trackId),
+          // A career round: its own career's plan and the team's upgrades and plays; any other race, the plan for here
+          paddockPlan: raceOverride ? (raceOverride.paddock?.plan ?? null) : paddockPlanFor(trackId),
+          paddockNotes: raceOverride?.paddock ? briefingPaddockLines(raceOverride.paddock) : undefined,
         });
         gridStartPos = state.grid?.position;
       } else {
         const trial = lastRecorded?.plan ? trialFacts() ?? { decree: lastRecorded.plan.decree, focus: "", marked: [], mood: moodOf(lastRecorded.wrathAfter) } : undefined;
         if (trial && lastRecorded) trial.verdictLine = overlordVerdictLine(lastRecorded);
         state = debriefState({ circuit: circuitName(), t, results: t.race?.results ?? [], log: lapLog, gridStart: gridStartPos, recorded: lastRecorded, trial });
+        const pb = raceOverride?.paddock;
+        const me = (t.race?.results ?? []).find((r) => r.isPlayer);
+        if (pb && me) state.paddockNotes = debriefPaddockLines(pb, me.position, me.penaltyS ?? 0, !!me.dnf || !!me.dq, playWatch?.used ?? []);
       }
       const voice = state.trial ? "overlord" : "engineer";
       broadcastAbort?.abort();
@@ -7940,6 +7964,15 @@ export class DriveSession {
             stallNeutralWords(),
           )
         : undefined;
+      // The Paddock's plays, as the car on track uses them: the start's creep once the hold ends, then every frame
+      if (playWatch) {
+        if (gridHeldLastFrame) playStartHeld = true;
+        else if (playStartHeld && !playStartRead) {
+          playStartRead = true;
+          playWatch.start(jumpWatch.creepM, jumpWatch.jumped);
+        }
+        playWatch.update(physics.telemetry);
+      }
       // The manual start's cue: what to hold as the clutch, and a jump start once there is one
       physics.telemetry.start =
         gridHeldLastFrame || jumpWatch.jumped || startClutch.active
