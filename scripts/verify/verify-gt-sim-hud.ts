@@ -280,7 +280,7 @@ const race = (over: Partial<RaceStatus> = {}) =>
 
 {
   const root = join(__dirname, '../..');
-  const src = (path: string) => readFileSync(join(root, path), 'utf8');
+  const src = (path: string) => readFileSync(join(root, path), 'utf8').replace(/\r\n/g, '\n');
   const hud = (banner: boolean, pit = true) => ({ ...defaultPlayerSettings().hud, gtSim: { ...DEFAULT_GT_SIM_HUD, show: { ...DEFAULT_GT_SIM_HUD.show, banner, pit } } });
   check('notices: with the banner on the layout calls race control and the pit stop', gtSimOwnsNotices(hud(true)) && ownsNotices(gtSimOwnsNotices, hud(true)));
   check('notices: a save without the layout\'s settings has the banner on', ownsNotices(gtSimOwnsNotices, undefined));

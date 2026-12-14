@@ -53,7 +53,9 @@ const sha256 = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
 {
   const ship = 'node_modules/three/examples/jsm/libs/basis';
   for (const f of ['basis_transcoder.js', 'basis_transcoder.wasm']) {
-    const same = existsSync(`public/basis/${f}`) && readFileSync(`public/basis/${f}`).equals(readFileSync(`${ship}/${f}`));
+    // The script compared as text, line endings aside (a Windows checkout writes it with CRLF); the wasm byte for byte
+    const read = (path: string) => (f.endsWith('.js') ? Buffer.from(readFileSync(path, 'utf8').replace(/\r\n/g, '\n')) : readFileSync(path));
+    const same = existsSync(`public/basis/${f}`) && read(`public/basis/${f}`).equals(read(`${ship}/${f}`));
     check(`public/basis/${f} is three's copy`, same, same ? '' : `copy ${ship}/${f} to public/basis/`);
   }
 }

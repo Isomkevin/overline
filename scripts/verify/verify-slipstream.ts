@@ -128,7 +128,11 @@ if (!existsSync(dataPath)) {
 } else {
   setActiveTrack(TRACK, JSON.parse(readFileSync(dataPath, 'utf8')) as RawTrackJson);
   const track = getActiveTrackData(1200);
-  const root = loadGlbGeometry(`public${track.meshUrl}`);
+  // The circuit's model where this copy has it; without it (a clone, or its model sealed) the cars drive the surface
+  // from track_data.json, as the game's stand-in does
+  const meshPath = `public${track.meshUrl}`;
+  const root = track.meshUrl && existsSync(meshPath) ? loadGlbGeometry(meshPath) : null;
+  if (!root) console.log(`\nNOTE  ${meshPath} isn't here: the race paths run on the track data's own surface`);
   /** The middle of the circuit's longest straight (|κ| < 0.002 1/m) */
   const straightS = (() => {
     let best = { from: 0, len: 0 };

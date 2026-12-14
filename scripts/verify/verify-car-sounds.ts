@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { CARS, carById, OVERLINE_F1_SOUND, type CarId } from "../../src/lib/cars/car-registry";
+import { CARS, anyCarById, carById, OVERLINE_F1_SOUND, type CarId } from "../../src/lib/cars/car-registry";
 import { OVERLINE_F1_25_SOUND, OVERLINE_V8_GT3_SOUND, OVERLINE_V8_LMDH_SOUND } from "../../src/lib/sim/CarAudio";
 import {
   LC26_SOUND,
@@ -543,8 +543,11 @@ for (const team of F12007_TEAMS) {
   }
   check(`${team}: skid and traction control at their events' pitch`, m.skid?.int?.rate === 0.8409 && m.skid?.ext?.rate === 0.8909 && m.tractionControl?.rate?.int === 0.8909);
 }
-const f12007Sound = carById("f1-2007").sound;
-check("f1-2007: a missing bank leaves the engine silent (no V6 loops, turbo or axle whine)", f12007Sound.noFallback === true && (carById("f1-2007").skins ?? []).every((s) => s.sound?.noFallback === true));
+// The car as defined, listed in this copy or not (a clone without the hosted content has no F1 2007 to drive, and
+// carById would hand back the default car)
+const f12007 = anyCarById("f1-2007")!;
+const f12007Sound = f12007.sound;
+check("f1-2007: a missing bank leaves the engine silent (no V6 loops, turbo or axle whine)", f12007Sound?.noFallback === true && (f12007.skins ?? []).every((s) => s.sound?.noFallback === true));
 
 // hahmad's RB21 bank as its own FMOD events play it (scripts/audio/car_configs.json "lc25-v6"): its wind, skid and
 // limiter events are silent stubs, so it brings no wind or tyre loop of its own (CarAudio's procedural wind and the
