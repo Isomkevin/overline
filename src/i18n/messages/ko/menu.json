@@ -818,10 +818,12 @@
       "race": "출전"
     },
     "discipline": {
+      "overline": "Overline 레이싱",
       "road": "로드 레이싱",
       "historic": "히스토릭 레이싱"
     },
     "disciplineDesc": {
+      "overline": "생성된 서킷에서 펼쳐지는 Overline만의 사다리: Overline GT에서 OR-25를 거쳐 정상의 OR-26까지.",
       "road": "클럽 레이스에서 출발해 투어링카, GT3, 내구 프로토타입을 거쳐 그랑프리까지 올라갑니다.",
       "historic": "BMW M1 Procar부터 그룹 4를 거쳐 캔암 레전드까지 클래식 머신으로 레이스합니다."
     },
@@ -836,7 +838,10 @@
       "grandPrix": "그랑프리",
       "procar": "프로카 시리즈",
       "group4": "그룹 4 클래식",
-      "canAm": "캔암 레전드"
+      "canAm": "캔암 레전드",
+      "overlineGtCup": "Overline GT 컵",
+      "overlineFormula": "Overline 포뮬러",
+      "overlineGrandPrix": "Overline 그랑프리"
     },
     "region": {
       "americas": "아메리카",

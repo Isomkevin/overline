@@ -8,6 +8,8 @@
  * Prototype Cup (MTRacing 496R) → GT3 (BMW M4 / Mercedes-AMG) → Endurance Prototypes (LC-LMDH) → Grand Prix (2026
  * Prototype).
  * Historic: Procar Series (BMW M1 Procar) → Group 4 Classic (Porsche 934 RSR) → Can-Am Legends (Chaparral 2D).
+ * Overline: Overline GT Cup (Overline GT) → Overline Formula (OR-25) → Overline Grand Prix (OR-26), on Overline's own
+ * generated circuits: the one ladder every build can race, with no hosted content at all.
  *
  * The AI field drives the player's own car (ai-opponents.ts), so a series with two cars is raced in the one the player
  * picks, by the whole grid. Calendars use circuits with a pit lane only (pit/pit-lane.ts); a circuit or car this build
@@ -17,8 +19,9 @@
  */
 import type { CarId } from "@/lib/cars/car-registry";
 import type { DamageLevel } from "@/lib/sim/car-damage";
+import generatedIndex from "@/lib/trackgen/generated-index.json";
 
-export type CareerDisciplineId = "road" | "historic";
+export type CareerDisciplineId = "overline" | "road" | "historic";
 export type CareerRegion = "americas" | "europe" | "asiaPacific";
 /** Series family: the name of a series in every region */
 export type CareerSeriesFamily =
@@ -32,7 +35,10 @@ export type CareerSeriesFamily =
   | "grandPrix"
   | "procar"
   | "group4"
-  | "canAm";
+  | "canAm"
+  | "overlineGtCup"
+  | "overlineFormula"
+  | "overlineGrandPrix";
 
 export type SeasonLength = "short" | "medium" | "long" | "full";
 export type RaceLength = "short" | "medium" | "long" | "full";
@@ -85,7 +91,97 @@ const COUPE_AMERICAS = ["willow_springs", "vir_south", "speedvegas", "riverside"
 const COUPE_EUROPE = ["sachsenring_short", "spielberg", "sachsenring", "istanbul_park"];
 const COUPE_ASIA = ["barbagallo", "rwanda_official", "qiddiya"];
 
+/**
+ * The Overline ladder's calendars: Overline's generated circuits, read from the track generator's own index
+ * (src/lib/trackgen/generated-index.json), so a circuit `npm run tracks:generate` adds joins every Overline calendar by
+ * itself, and one it drops leaves. To take a circuit off the Overline calendars (it races badly, or is kept for
+ * something else), list its id in `OVERLINE_CALENDAR_EXCLUDE`; to change what a tier races first, its `prefer` order.
+ *
+ * The generated circuits have no pit lane (trackgen/generate.ts `pitLane: { none: true }`), so the Overline series
+ * require no stops, and their distances stay inside one set of tyres and one tank.
+ */
+export const OVERLINE_CALENDAR_EXCLUDE: readonly string[] = [];
+/** A generated circuit's character (its `layout`, from the generator's spec) */
+type CircuitCharacter = "Technical" | "Flowing" | "Grand Prix" | "High speed";
+interface GeneratedCircuit {
+  id: string;
+  character: string;
+  lengthM: number;
+}
+const GENERATED_CIRCUITS: readonly GeneratedCircuit[] = (generatedIndex as { info: { id: string; layout?: string; lengthM: number } }[]).map(
+  (e) => ({ id: e.info.id, character: e.info.layout ?? "", lengthM: e.info.lengthM })
+);
+/**
+ * A tier's calendar: every generated circuit, the characters it suits first (a shorter season races the first ones),
+ * then by length within a character (`longFirst` for the faster cars, which stretch their legs on the long ones)
+ */
+function overlineCalendar(prefer: readonly CircuitCharacter[], longFirst: boolean): string[] {
+  const rank = (c: GeneratedCircuit) => {
+    const i = prefer.indexOf(c.character as CircuitCharacter);
+    return i < 0 ? prefer.length : i;
+  };
+  return GENERATED_CIRCUITS.filter((c) => !OVERLINE_CALENDAR_EXCLUDE.includes(c.id))
+    .slice()
+    .sort((a, b) => rank(a) - rank(b) || (longFirst ? b.lengthM - a.lengthM : a.lengthM - b.lengthM) || (a.id < b.id ? -1 : 1))
+    .map((c) => c.id);
+}
+
+/**
+ * The Overline series' field skill at High (a career starts at Expert, 7 more). At Expert (83, 89, 93), 16 headless races
+ * a car over all 8 generated circuits (`scripts/ai/race-ab.ts --car amg-gt3|lc25|lc26 --seeds 2 --laps 3 --ai 7
+ * --profiles autopilot`): no spin, off, wall hit or retirement in any of the 48, 3-7 AI-v-AI contacts a car's 16, the
+ * field 1.5-2.6 s a lap quicker than the autopilot stand-in. The step between them (6, then 4) follows the road ladder's
+ */
+const SKILL_OVERLINE_GT_CUP = 76;
+const SKILL_OVERLINE_FORMULA = 82;
+const SKILL_OVERLINE_GRAND_PRIX = 86;
+
 export const CAREER_SERIES: readonly CareerSeries[] = [
+  // ---- Overline: Overline's own cars on its own circuits, every build's. The step from series to series is the car:
+  // a GT, then the 2025 open-wheeler, then the 2026 one; the field's skill and the distance grow with it
+  {
+    id: "overlineGtCup",
+    family: "overlineGtCup",
+    discipline: "overline",
+    tier: 0,
+    cars: ["overline-gt"],
+    // Club racing: the twisty, shorter circuits first, where a GT is busy and a mistake costs the least
+    calendar: overlineCalendar(["Technical", "Flowing", "Grand Prix", "High speed"], false),
+    raceKm: 45,
+    grid: 10,
+    skill: SKILL_OVERLINE_GT_CUP,
+    promoteTop: 3,
+    next: ["overlineFormula"],
+  },
+  {
+    id: "overlineFormula",
+    family: "overlineFormula",
+    discipline: "overline",
+    tier: 1,
+    cars: ["overline-or25"],
+    // An open-wheeler's first season: the flowing circuits, where downforce pays, then the Grand Prix ones
+    calendar: overlineCalendar(["Flowing", "Grand Prix", "High speed", "Technical"], true),
+    raceKm: 75,
+    grid: 10,
+    skill: SKILL_OVERLINE_FORMULA,
+    promoteTop: 3,
+    next: ["overlineGrandPrix"],
+  },
+  {
+    id: "overlineGrandPrix",
+    family: "overlineGrandPrix",
+    discipline: "overline",
+    tier: 2,
+    cars: ["overline-or26"],
+    // The top: the Grand Prix and high-speed circuits, the longest first
+    calendar: overlineCalendar(["Grand Prix", "High speed", "Flowing", "Technical"], true),
+    raceKm: 90,
+    grid: 12,
+    skill: SKILL_OVERLINE_GRAND_PRIX,
+    promoteTop: 3,
+    next: [],
+    final: true,
+  },
   // ---- Road: club racing in a road car, by region, a one-make series each: the Liana's, and the Golf-based Scirocco's
   ...(["americas", "europe", "asiaPacific"] as const).map<CareerSeries>((region) => ({
     id: `clubCup_${region}`,
@@ -264,7 +360,8 @@ export const CAREER_SERIES: readonly CareerSeries[] = [
   },
 ];
 
-export const CAREER_DISCIPLINES: readonly CareerDisciplineId[] = ["road", "historic"];
+/** Overline's own ladder first: the one every build can race */
+export const CAREER_DISCIPLINES: readonly CareerDisciplineId[] = ["overline", "road", "historic"];
 
 export function seriesById(id: string): CareerSeries | undefined {
   return CAREER_SERIES.find((s) => s.id === id);

@@ -224,6 +224,14 @@ async function main() {
   check("debrief parses", okParse(dp) === "", okParse(dp));
   check("briefing without the Paddock: unchanged note", /n = Note/.test(gameBriefing({ kind: "briefing", circuit: "X", conditions: { weather: "clear", timeOfDay: "noon" }, rivals: [] })));
 
+  // ── A circuit with no pit lane (Overline's generated ones): no pit play offered ──
+  const { gameMemo } = await import("../../src/lib/paddock/paddock-brain");
+  const noPit = { ...ctxA, nextRound: { trackId: "gen_1rmm9wq", circuit: "Elderhill", laps: 6, stopsRequired: 0, lengthKm: 5.2, openWheel: false, pitLane: false } } as Ctx;
+  const withPit = { ...ctxA, nextRound: { trackId: "spa", circuit: "Spa", laps: 6, stopsRequired: 0, lengthKm: 7, openWheel: false, pitLane: true } } as Ctx;
+  const memoNoPit = gameMemo("loophole", noPit, loadPaddock(ctxA));
+  check("no pit lane: no pit or tyre play offered", !/AdoptPlay\("(PIT|TYRE)-/.test(memoNoPit) && /AdoptPlay\("(TL-2|START-1)"/.test(memoNoPit), memoNoPit.slice(0, 200));
+  check("a pit lane: the pit play is offered", /AdoptPlay\("PIT-1"/.test(gameMemo("loophole", withPit, loadPaddock(ctxA))));
+
   console.log(`\n${passed} checks passed`);
 }
 

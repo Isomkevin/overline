@@ -26,7 +26,8 @@ export const CareerHomeView: React.FC<{
 }> = ({ runs, content, onOpenRun, onStartCareer, onDeleteRun }) => {
   const tx = useTranslations("menu.career");
   const format = useFormatter();
-  const [discipline, setDiscipline] = useState<CareerDisciplineId>("road");
+  // The first discipline this build can start a career in (Overline's own, in every build), road racing failing that
+  const [discipline, setDiscipline] = useState<CareerDisciplineId>(() => CAREER_DISCIPLINES.find((d) => startingSeries(d).some((s) => seriesAvailable(s, content))) ?? "road");
   const [confirmDelete, setConfirmDelete] = useState<CareerRun | null>(null);
 
   const activeRuns = runs.filter((r) => r.status === "active");
@@ -112,7 +113,7 @@ export const CareerHomeView: React.FC<{
       ) : null}
 
       <Card title={tx("startCareer")} description={tx("startCareerDesc")} bodyClassName="flex flex-col gap-4">
-        <OptionTileGroup columns={2} aria-label={tx("chooseDiscipline")}>
+        <OptionTileGroup columns={CAREER_DISCIPLINES.length === 2 ? 2 : 3} aria-label={tx("chooseDiscipline")}>
           {CAREER_DISCIPLINES.map((d) => (
             <OptionTile
               key={d}

@@ -42,7 +42,11 @@ const systemPrompt = () =>
   }));
 
 function brief(ctx: PaddockContext, save: PaddockSave, staff: StaffId, hearing?: Hearing | null): string {
-  const rules = rulebook().map((c) => ({ ref: c.ref, title: c.title, play: c.loophole?.play, edge: c.loophole?.edge, protestRisk: c.loophole?.protestRisk }));
+  const pit = ctx.nextRound?.pitLane ?? true;
+  const rules = rulebook()
+    // A circuit with no pit lane: its pit clauses don't apply, and the model isn't offered them
+    .filter((c) => pit || !/^(PIT|TYRE)-/.test(c.ref))
+    .map((c) => ({ ref: c.ref, title: c.title, play: c.loophole?.play, edge: c.loophole?.edge, protestRisk: c.loophole?.protestRisk }));
   const team = {
     budget: fmtK(save.budgetK),
     budgetK: save.budgetK,
@@ -163,7 +167,12 @@ function loopholeMemo(ctx: PaddockContext): string {
   const rules = rulebook();
   const open = ctx.nextRound?.openWheel ?? false;
   const stops = ctx.nextRound?.stopsRequired ?? 0;
-  const refs = [open ? "TL-1" : "TL-2", open && stops >= 1 ? "TYRE-1" : "START-1", stops >= 1 ? "PIT-1" : open ? "START-1" : "PIT-1"].filter((r, i, a) => a.indexOf(r) === i).slice(0, 3);
+  // No pit lane at the next round (a generated circuit): no play that needs one
+  const pit = ctx.nextRound?.pitLane ?? true;
+  const refs = [open ? "TL-1" : "TL-2", open && stops >= 1 ? "TYRE-1" : "START-1", stops >= 1 ? "PIT-1" : open ? "START-1" : "PIT-1"]
+    .filter((r) => pit || (r !== "PIT-1" && r !== "PIT-2" && r !== "TYRE-1"))
+    .filter((r, i, a) => a.indexOf(r) === i)
+    .slice(0, 3);
   const plays = refs.map((r) => rules.find((c) => c.ref === r)!).filter((c) => c?.loophole);
   const lead = plays[0];
   const leader = ctx.rivals[0];

@@ -818,10 +818,12 @@
       "race": "Đua"
     },
     "discipline": {
+      "overline": "Overline Racing",
       "road": "Đua đường trường",
       "historic": "Đua xe cổ điển"
     },
     "disciplineDesc": {
+      "overline": "Nấc thang riêng của Overline trên các trường đua do máy tạo: từ Overline GT qua OR-25 tới OR-26 ở đỉnh cao.",
       "road": "Leo từ đua câu lạc bộ qua xe touring, GT3 và nguyên mẫu sức bền lên tới Grand Prix.",
       "historic": "Đua những cỗ máy cổ điển, từ BMW M1 Procar qua Group 4 tới Can-Am Legends."
     },
@@ -836,7 +838,10 @@
       "grandPrix": "Grand Prix",
       "procar": "Procar Series",
       "group4": "Group 4 Classic",
-      "canAm": "Can-Am Legends"
+      "canAm": "Can-Am Legends",
+      "overlineGtCup": "Overline GT Cup",
+      "overlineFormula": "Overline Formula",
+      "overlineGrandPrix": "Overline Grand Prix"
     },
     "region": {
       "americas": "Châu Mỹ",

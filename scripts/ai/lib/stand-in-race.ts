@@ -126,7 +126,8 @@ export interface StandInRaceResult {
 const emptyTally = (): ContactTally => ({ events: 0, aiAtFault: 0, standInAtFault: 0, racingIncident: 0, rearEnd: 0, sideswipe: 0, impactSum: 0 });
 
 function makeTemplate(car: string, track: BuiltTrackData): SimulatorCar {
-  const root = loadGlbGeometry(`public${track.meshUrl}`);
+  // A circuit with no model (Overline's generated ones) races on its track data's own surface, as the game's stand-in
+  const root = track.meshUrl ? loadGlbGeometry(`public${track.meshUrl}`) : null;
   if (car === 'amg-gt3') return createAmgGt3Sim(track, root);
   if (car === 'f12026-car') return new F12026CarSim(track, root);
   return vehicleModelSpec(car as VehicleModelId).createSim(track, root);

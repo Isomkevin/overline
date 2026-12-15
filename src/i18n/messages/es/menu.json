@@ -818,10 +818,12 @@
       "race": "Correr"
     },
     "discipline": {
+      "overline": "Overline Racing",
       "road": "Carreras en circuito",
       "historic": "Carreras históricas"
     },
     "disciplineDesc": {
+      "overline": "La escalera propia de Overline en sus circuitos generados: del Overline GT al OR-25 y, en la cima, el OR-26.",
       "road": "Asciende desde las carreras de club, pasando por los turismos, GT3 y los prototipos de resistencia, hasta el Grand Prix.",
       "historic": "Compite con máquinas clásicas, del BMW M1 Procar al Grupo 4 y a Can-Am Legends."
     },
@@ -836,7 +838,10 @@
       "grandPrix": "Grand Prix",
       "procar": "Procar Series",
       "group4": "Grupo 4 Classic",
-      "canAm": "Can-Am Legends"
+      "canAm": "Can-Am Legends",
+      "overlineGtCup": "Overline GT Cup",
+      "overlineFormula": "Overline Formula",
+      "overlineGrandPrix": "Overline Grand Prix"
     },
     "region": {
       "americas": "Américas",

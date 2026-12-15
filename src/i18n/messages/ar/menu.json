@@ -818,10 +818,12 @@
       "race": "تسابق"
     },
     "discipline": {
+      "overline": "سباقات Overline",
       "road": "سباقات الحلبات",
       "historic": "السباقات الكلاسيكية"
     },
     "disciplineDesc": {
+      "overline": "سُلّم Overline الخاص على حلباته المولَّدة: من Overline GT مرورًا بـ OR-25 وصولًا إلى OR-26 في القمة.",
       "road": "اصعد من سباقات الأندية مرورًا بالسيارات السياحية وفئة GT3 ونماذج التحمل الأولية وصولًا إلى الجائزة الكبرى.",
       "historic": "قُد سيارات كلاسيكية من BMW M1 Procar مرورًا بالمجموعة 4 وصولًا إلى أساطير Can-Am."
     },
@@ -836,7 +838,10 @@
       "grandPrix": "الجائزة الكبرى",
       "procar": "سلسلة Procar",
       "group4": "كلاسيكيات المجموعة 4",
-      "canAm": "أساطير Can-Am"
+      "canAm": "أساطير Can-Am",
+      "overlineGtCup": "كأس Overline GT",
+      "overlineFormula": "Overline Formula",
+      "overlineGrandPrix": "الجائزة الكبرى Overline"
     },
     "region": {
       "americas": "الأمريكتان",

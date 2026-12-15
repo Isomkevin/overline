@@ -13,10 +13,14 @@
 import { readFileSync } from "node:fs";
 import { anyCarById } from "../../src/lib/cars/car-registry";
 import {
+  CAREER_DISCIPLINES,
   CAREER_SERIES,
+  lapsFor,
   roundsFor,
   seriesById,
+  seriesAvailable,
   startingSeries,
+  stopsFor,
   type CareerContent,
 } from "../../src/lib/career/ladder";
 import { makeRivals } from "../../src/lib/career/rivals";
@@ -52,17 +56,23 @@ const check = (name: string, ok: boolean, detail = "") => {
 const index = JSON.parse(readFileSync("public/tracks/index.json", "utf8")) as { id: string; type?: string; lengthM: number }[];
 const NO_PIT = new Set(["borgloh", "goodwood", "dunsfold", "spielberg_inner", "okayama_drift"]);
 const allCars = [...new Set(CAREER_SERIES.flatMap((s) => s.cars))].filter((id) => anyCarById(id));
-const allContent: CareerContent = { tracks: new Set(index.map((t) => t.id)), cars: new Set(allCars) };
+// Overline's generated circuits, listed in every build (track-registry.ts GENERATED_TRACKS): none has a pit lane
+const generated = (JSON.parse(readFileSync("src/lib/trackgen/generated-index.json", "utf8")) as { info: { id: string } }[]).map((e) => e.info.id);
+const allContent: CareerContent = { tracks: new Set([...index.map((t) => t.id), ...generated]), cars: new Set(allCars) };
 
 // ---- Ladders
 for (const s of CAREER_SERIES) {
   const badCars = s.cars.filter((c) => !anyCarById(c));
-  const badTracks = s.calendar.filter((t) => !allContent.tracks.has(t) || NO_PIT.has(t) || index.find((x) => x.id === t)?.type === "hillclimb");
+  // A circuit with no pit lane only where the series never requires a stop (the Overline series, on generated circuits)
+  const needsPit = Object.values(s.stops ?? {}).some((n) => (n ?? 0) > 0);
+  const badTracks = s.calendar.filter(
+    (t) => !allContent.tracks.has(t) || ((NO_PIT.has(t) || generated.includes(t)) && needsPit) || index.find((x) => x.id === t)?.type === "hillclimb"
+  );
   const badNext = s.next.filter((n) => !seriesById(n) || seriesById(n)!.discipline !== s.discipline || seriesById(n)!.tier <= s.tier);
   check(`${s.id}: cars, circuits with a pit lane, next series up the ladder`, !badCars.length && !badTracks.length && !badNext.length, [...badCars, ...badTracks, ...badNext].join(","));
   check(`${s.id}: ends the ladder or leads on`, Boolean(s.final) !== s.next.length > 0);
 }
-for (const d of ["road", "historic"] as const) {
+for (const d of CAREER_DISCIPLINES) {
   const reach = new Set<string>(startingSeries(d).map((s) => s.id));
   for (let pass = 0; pass < 10; pass++) for (const id of [...reach]) seriesById(id)!.next.forEach((n) => reach.add(n));
   const missing = CAREER_SERIES.filter((s) => s.discipline === d && !reach.has(s.id)).map((s) => s.id);
@@ -302,6 +312,47 @@ function raceRound(run: CareerRun, playerPlace: number, playerCode = "ZZZ"): Car
   check("...and that win completes it, not failed", six.done && !six.failed, JSON.stringify(six));
   const out = objectiveProgress({ kind: "consistent", target: 4.8 }, finishes([6, 6, 6, 6, 6]));
   check("an average out of reach is failed before the last round", out.failed && !out.done, JSON.stringify(out));
+}
+
+// ---- The Overline ladder: Overline's own cars on its generated circuits, a career in any build
+{
+  const genIndex = JSON.parse(readFileSync("src/lib/trackgen/generated-index.json", "utf8")) as { info: { id: string; layout: string; lengthM: number } }[];
+  const ownOnly: CareerContent = { tracks: new Set(generated), cars: new Set(["overline-gt", "overline-or25", "overline-or26"]) };
+  const ladder = ["overlineGtCup", "overlineFormula", "overlineGrandPrix"].map((id) => seriesById(id)!);
+  check("Overline: three series, GT Cup → Formula → Grand Prix", ladder.every(Boolean) && ladder[0].next.join() === "overlineFormula" && ladder[1].next.join() === "overlineGrandPrix" && ladder[2].final === true);
+  check("Overline: each series can be raced with Overline's own content alone", ladder.every((s) => seriesAvailable(s, ownOnly)));
+  check("Overline: Overline's own ladder comes first, and only it starts with Overline's content alone", CAREER_DISCIPLINES[0] === "overline" && CAREER_DISCIPLINES.filter((d) => startingSeries(d).some((s) => seriesAvailable(s, ownOnly))).join() === "overline");
+  check("Overline: every generated circuit is on every Overline calendar, once", ladder.every((s) => s.calendar.length === generated.length && new Set(s.calendar).size === generated.length && generated.every((id) => s.calendar.includes(id))));
+  const character = (id: string) => genIndex.find((e) => e.info.id === id)!.info.layout;
+  check("Overline: the GT Cup opens on its technical circuits, the Grand Prix on its Grand Prix ones", character(ladder[0].calendar[0]) === "Technical" && character(ladder[2].calendar[0]) === "Grand Prix", `${ladder[0].calendar[0]} ${ladder[2].calendar[0]}`);
+  check("Overline: no circuit has a pit lane, so no race requires a stop", ladder.every((s) => !s.stops) && ladder.every((s) => (["short", "medium", "long", "full"] as const).every((l) => stopsFor(s, l, 30) === 0)));
+  check("Overline: the field gets faster and the races longer up the ladder", ladder[0].skill < ladder[1].skill && ladder[1].skill < ladder[2].skill && ladder[0].raceKm < ladder[1].raceKm && ladder[1].raceKm < ladder[2].raceKm);
+  const genLen = (id: string) => genIndex.find((e) => e.info.id === id)?.info.lengthM ?? 4000;
+  const laps = ladder.flatMap((s) => (["short", "full"] as const).flatMap((l) => s.calendar.map((id) => lapsFor(s, l, genLen(id)))));
+  check("Overline: a race is 3 laps at least, and a full one a single stint (60 laps at most)", Math.min(...laps) >= 3 && Math.max(...laps) <= 60, `${Math.min(...laps)}-${Math.max(...laps)}`);
+  check("Overline: grids fit the generated circuits' starting grids (20 slots)", ladder.every((s) => s.grid <= 20));
+
+  let run = newCareer("overline", "overlineGtCup", ownOnly, 77)!;
+  check("Overline: a career starts in the GT Cup, in the Overline GT, on generated circuits", Boolean(run) && run.season?.seriesId === "overlineGtCup" && run.season.settings.car === "overline-gt" && run.season.settings.circuits.every((c) => generated.includes(c)));
+  check("Overline: its first season races the calendar's first circuits", run.season!.settings.circuits.join() === ladder[0].calendar.slice(0, run.season!.settings.circuits.length).join());
+  const path: string[] = [];
+  for (let seasons = 0; run.status === "active" && seasons < 6; seasons++) {
+    if (!run.season) run = chooseSeries(run, run.choices[0], ownOnly);
+    run = updateSeasonSettings(run, { length: "short" }, ownOnly);
+    run = updateRaceSettings(run, { gridSize: 6 });
+    run = startSeason(run);
+    while (run.season!.rounds.some((r) => r === null)) {
+      const plan = racePlan(run, genLen, "ZZZ")!;
+      if (plan.pitStops !== 0 || !generated.includes(plan.trackId)) path.push(`bad plan ${plan.trackId} ${plan.pitStops}`);
+      run = raceRound(run, 1);
+    }
+    const end = endSeason(run, ownOnly)!;
+    path.push(`${end.record.seriesId}:${end.outcome}`);
+    run = end.run;
+  }
+  check("Overline: winning every season climbs GT Cup → Formula → Grand Prix and completes the career", run.status === "complete" && path.join(" > ") === "overlineGtCup:promoted > overlineFormula:promoted > overlineGrandPrix:complete", path.join(" > "));
+  const saved = parseCareerSave(JSON.parse(JSON.stringify(withRun(EMPTY_SAVE, run))));
+  check("Overline: a saved Overline career loads back", saved.runs.length === 1 && saved.runs[0].discipline === "overline" && saved.runs[0].id === run.id);
 }
 
 if (failures) {

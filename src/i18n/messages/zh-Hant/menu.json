@@ -818,10 +818,12 @@
       "race": "出賽"
     },
     "discipline": {
+      "overline": "Overline 賽車",
       "road": "公路賽車",
       "historic": "歷史賽車"
     },
     "disciplineDesc": {
+      "overline": "Overline 自己的晉級階梯，在它生成的賽道上：從 Overline GT 到 OR-25，直至巔峰的 OR-26。",
       "road": "從俱樂部賽起步，歷經房車、GT3 與耐力原型車，一路晉級到大獎賽。",
       "historic": "駕駛經典賽車，從 BMW M1 Procar、第四組賽車一路征戰到 Can-Am 傳奇。"
     },
@@ -836,7 +838,10 @@
       "grandPrix": "大獎賽",
       "procar": "Procar 系列賽",
       "group4": "第四組經典賽",
-      "canAm": "Can-Am 傳奇"
+      "canAm": "Can-Am 傳奇",
+      "overlineGtCup": "Overline GT 盃",
+      "overlineFormula": "Overline 方程式",
+      "overlineGrandPrix": "Overline 大獎賽"
     },
     "region": {
       "americas": "美洲",

@@ -818,10 +818,12 @@
       "race": "Balap"
     },
     "discipline": {
+      "overline": "Overline Racing",
       "road": "Balap sirkuit",
       "historic": "Balap klasik"
     },
     "disciplineDesc": {
+      "overline": "Jenjang milik Overline di sirkuit hasil generatornya: dari Overline GT lewat OR-25 hingga OR-26 di puncak.",
       "road": "Naik dari balap klub lewat mobil touring, GT3, dan prototipe ketahanan hingga Grand Prix.",
       "historic": "Balapkan mobil klasik, dari BMW M1 Procar lewat Group 4 hingga Can-Am Legends."
     },
@@ -836,7 +838,10 @@
       "grandPrix": "Grand Prix",
       "procar": "Procar Series",
       "group4": "Group 4 Classic",
-      "canAm": "Can-Am Legends"
+      "canAm": "Can-Am Legends",
+      "overlineGtCup": "Overline GT Cup",
+      "overlineFormula": "Overline Formula",
+      "overlineGrandPrix": "Overline Grand Prix"
     },
     "region": {
       "americas": "Amerika",

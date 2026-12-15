@@ -27,6 +27,7 @@ import type { TimeOfDayId, WeatherPresetId } from "@/lib/sim/weather";
 import { aiSkillModifiers } from "@/lib/sim/ai-tuning";
 import { aiQualifyingMs } from "@/lib/sim/qualifying";
 import {
+  CAREER_DISCIPLINES,
   CAREER_SERIES,
   aiSkillFor,
   lapsFor,
@@ -609,7 +610,8 @@ export function roundConditions(
 ): { weather: WeatherPresetId; timeOfDay: TimeOfDayId } {
   const rng = careerRng(run.seed ^ (run.history.length * 7349) ^ ((roundIndex + 1) * 1597) ^ seriesId.length * 31);
   const family = seriesById(seriesId)?.family;
-  const allWeather = family === "gt3" || family === "endurance" || family === "grandPrix" || family === "touringCup";
+  const allWeather =
+    family === "gt3" || family === "endurance" || family === "grandPrix" || family === "touringCup" || family === "overlineFormula" || family === "overlineGrandPrix";
   const w = rng();
   const weather: WeatherPresetId = allWeather && w < 0.12 ? "light_rain" : w < (allWeather ? 0.3 : 0.15) ? "overcast" : "clear";
   const days: readonly TimeOfDayId[] = ["morning", "noon", "afternoon", "afternoon", "golden_hour"];
@@ -901,7 +903,7 @@ export function parseCareerSave(raw: unknown): CareerSave {
         Boolean(c) &&
         typeof c === "object" &&
         typeof c.id === "string" &&
-        (c.discipline === "road" || c.discipline === "historic") &&
+        CAREER_DISCIPLINES.includes(c.discipline) &&
         Array.isArray(c.rivals) &&
         Array.isArray(c.history) &&
         (c.season === null || (typeof c.season === "object" && Boolean(seriesById(movedSeriesId(c.season)))))

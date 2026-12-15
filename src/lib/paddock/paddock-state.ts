@@ -49,7 +49,8 @@ export interface PaddockContext {
   car: string;
   season: { round: number; of: number; attempt: number };
   championship: { position: number; of: number; points: number; leaderPoints: number; promotionTop: number };
-  nextRound?: { trackId: string; circuit: string; laps: number; stopsRequired: number; lengthKm: number; openWheel: boolean };
+  /** `pitLane`: the circuit has one (Overline's generated circuits don't: no pit plays or stop plans there) */
+  nextRound?: { trackId: string; circuit: string; laps: number; stopsRequired: number; lengthKm: number; openWheel: boolean; pitLane: boolean };
   lastRound?: { circuit: string; position: number; grid: number; points: number; penaltyS: number; lapsLed: number; fastestLap: boolean; dnf: boolean };
   rounds: { circuit: string; position: number | null; penaltyS: number; dnf?: boolean }[];
   rivals: { code: string; name: string; points: number; position: number; pace: number; aggression: number }[];
@@ -110,7 +111,9 @@ function fromCareer(run: CareerRun, driver: PaddockContext["driver"]): PaddockCo
       laps,
       stopsRequired: stopsFor(series, season.race.raceLength, laps),
       lengthKm: Math.round(info.lengthM / 100) / 10,
-      openWheel: series.family === "grandPrix",
+      openWheel: series.family === "grandPrix" || series.family === "overlineFormula" || series.family === "overlineGrandPrix",
+      // The track generator writes no pit lane (trackgen/generate.ts)
+      pitLane: !info.generated,
     };
   }
   return {
@@ -173,7 +176,7 @@ function demoContext(driver: PaddockContext["driver"]): PaddockContext {
     car: "Overline GT",
     season: { round: 4, of: 6, attempt: 1 },
     championship: { position: 4, of: 12, points: 41, leaderPoints: 58, promotionTop: 3 },
-    nextRound: { trackId: next.id, circuit: next.name, laps: 14, stopsRequired: 1, lengthKm: Math.round(next.lengthM / 100) / 10, openWheel: false },
+    nextRound: { trackId: next.id, circuit: next.name, laps: 14, stopsRequired: 1, lengthKm: Math.round(next.lengthM / 100) / 10, openWheel: false, pitLane: !next.generated },
     lastRound: { circuit: pick(2).name, position: 5, grid: 9, points: 10, penaltyS: 5, lapsLed: 0, fastestLap: false, dnf: false },
     rounds: [
       { circuit: pick(0).name, position: 3, penaltyS: 0 },
