@@ -123,6 +123,7 @@ export function CommentaryCard() {
               <span className="w-40 text-white/70">Voices</span>
               {(
                 [
+                  ["auto", "Automatic (best this computer can do)"],
                   ["kokoro", "Kokoro (on this computer)"],
                   ["server", "Local speech server"],
                   ["cloud", "Overline Cloud"],

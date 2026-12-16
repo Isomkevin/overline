@@ -171,7 +171,7 @@ function sanitizeVoice(v: unknown): VoiceSettings {
   const o = (v && typeof v === "object" ? v : {}) as Partial<VoiceSettings>;
   const id = (x: unknown, d: string) => (typeof x === "string" && /^[a-z]{2}_[a-z]{2,16}$|^[\w.-]{1,48}$/i.test(x) ? x : d);
   return {
-    engine: (["kokoro", "server", "cloud", "browser"] as const).includes(o.engine as VoiceSettings["engine"]) ? (o.engine as VoiceSettings["engine"]) : DEFAULT_VOICE.engine,
+    engine: (["auto", "kokoro", "server", "cloud", "browser"] as const).includes(o.engine as VoiceSettings["engine"]) ? (o.engine as VoiceSettings["engine"]) : DEFAULT_VOICE.engine,
     serverUrl: typeof o.serverUrl === "string" && /^https?:\/\//.test(o.serverUrl) ? o.serverUrl.slice(0, 200) : DEFAULT_VOICE.serverUrl,
     lead: id(o.lead, DEFAULT_VOICE.lead),
     analyst: id(o.analyst, DEFAULT_VOICE.analyst),

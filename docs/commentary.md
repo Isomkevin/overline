@@ -197,13 +197,16 @@ Audio → Commentary → Voice engine.
 
 | Engine | Where it runs | Notes |
 |---|---|---|
-| **Kokoro** (default) | In the browser, on the player's computer, in a Web Worker | Kokoro-82M (Apache-2.0) through `kokoro-js` and transformers.js. WebGPU (fp32) where the browser has it, otherwise WASM (q8, about 92 MB, downloaded once from Hugging Face and cached). No account, nothing leaves the computer. |
+| **Automatic** (default) | Kokoro on the player's computer while it makes lines faster than they are said; Overline Cloud's voices when it can't and a server is connected | Measured on a typical line as the model loads (time to make ÷ length, kept under 0.8), then from every line. |
+| **Kokoro** | In the browser, on the player's computer, in a Web Worker | Kokoro-82M (Apache-2.0) through `kokoro-js` and transformers.js. WebGPU (fp32) where the browser has it, otherwise WASM (q8, about 92 MB, downloaded once from Hugging Face and cached). No account, nothing leaves the computer. |
 | **Local speech server** | Any OpenAI-compatible `/v1/audio/speech` server the player runs (Kokoro-FastAPI on `http://localhost:8880` by default) | For slow machines: a server on a GPU, or on another computer on the network. |
 | **Overline Cloud** | `POST /v1/audio/speech` on the player's Overline Cloud connection | See the cloud contract, section 3a. |
-| **Browser (basic)** | The operating system's speech | The old path. Also the fallback for every line the others can't make in time. |
+| **Browser (basic)** | The operating system's speech | The fallback for every line the others can't make in time. It picks the best voices the computer has first: Edge's and Chrome's "Natural" and "Online" voices on Windows, Google's, Apple's Premium and Enhanced ones. |
 
 - **Voices:** Nia defaults to `bf_emma`, Theo to `bm_george`. Each can be changed, with a Listen button.
-- **Timing:** a line is made when it is chosen (`prepare`), so it is usually ready by the time it is due. If it isn't
+- **Timing:** a line is made when it is chosen (`prepare`), its first sentence first, so a slow computer starts it
+  sooner and makes the rest while the first is heard (the rest goes to the browser's voice if it isn't ready 2.5 s
+  later). Most lines are ready by the time they are due. If it isn't
   ready within 6.5 s, that line goes to the browser's voice. After three misses in a row the engine rests and the
   browser voice carries the race; a ready line wakes it again.
 - **Sound:** high-pass at 85 Hz, a small presence lift at 3.2 kHz, and a compressor, so the booth sits above the

@@ -95,11 +95,17 @@ export class SpeechVoice implements VoiceOutput {
 
   private voiceFor(sp: Speaker): SpeechSynthesisVoice | null {
     if (this.voices[sp] !== undefined || !this.synth) return this.voices[sp] ?? null;
-    const all = this.synth.getVoices().filter((v) => /^en/i.test(v.lang));
+    // the best the computer has first: the neural voices Edge and Chrome on Windows ("Natural", "Online"), Google's,
+    // and Apple's Premium and Enhanced ones sound far closer to a person than the old system voices
+    const quality = (v: SpeechSynthesisVoice) => (/natural|neural/i.test(v.name) ? 3 : /online|premium|enhanced/i.test(v.name) ? 2 : /google/i.test(v.name) ? 1 : 0);
+    const all = this.synth
+      .getVoices()
+      .filter((v) => /^en/i.test(v.lang))
+      .sort((a, b) => quality(b) - quality(a));
     if (!all.length) return null;
     // two distinct voices: the lead a brighter one, the analyst another, where the browser has two
-    const female = all.filter((v) => /female|samantha|karen|moira|tessa|serena|libby|sonia|zira|hazel|susan|fiona|victoria/i.test(v.name));
-    const male = all.filter((v) => /male|daniel|george|ryan|arthur|oliver|alex|fred|david|mark|thomas|guy/i.test(v.name) && !/female/i.test(v.name));
+    const female = all.filter((v) => /female|samantha|karen|moira|tessa|serena|libby|sonia|zira|hazel|susan|fiona|victoria|maisie|natasha|aria|jenny|emma|ava|ashley|michelle/i.test(v.name));
+    const male = all.filter((v) => /male|daniel|george|ryan|arthur|oliver|alex|fred|david|mark|thomas|guy|william|christopher|eric|andrew|brian|roger|steffan/i.test(v.name) && !/female/i.test(v.name));
     const lead = female.find((v) => /en-GB|en-ZA|en-KE|en-AU/i.test(v.lang)) ?? female[0] ?? all[0];
     const analyst = male.find((v) => v !== lead && /en-GB|en-US/i.test(v.lang)) ?? male.find((v) => v !== lead) ?? all.find((v) => v !== lead) ?? lead;
     this.voices = { lead, analyst };

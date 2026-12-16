@@ -44,8 +44,17 @@ export class KokoroEngine implements SpeechEngine {
   private worker: Worker | null = null;
   private n = 0;
   private waiting = new Map<number, { ok: (p: Pcm) => void; fail: (e: Error) => void }>();
+  private readyWaiters: { ok: () => void; fail: () => void }[] = [];
 
   constructor(private readonly model = "onnx-community/Kokoro-82M-v1.0-ONNX") {}
+
+  /** Settles once the model has loaded (or failed to) */
+  whenReady(): Promise<void> {
+    this.warm();
+    if (this.status === "ready") return Promise.resolve();
+    if (this.status === "failed") return Promise.reject(new Error("Kokoro is not available"));
+    return new Promise((ok, fail) => this.readyWaiters.push({ ok, fail }));
+  }
 
   warm(): void {
     if (this.worker || typeof Worker === "undefined") return;
@@ -63,9 +72,11 @@ export class KokoroEngine implements SpeechEngine {
         this.status = "ready";
         this.progress = 1;
         console.info("[commentary] Kokoro voices ready");
+        for (const w of this.readyWaiters.splice(0)) w.ok();
       } else if (m.type === "failed") {
         this.status = "failed";
         console.warn("[commentary] Kokoro could not load; the browser's voice speaks instead:", m.error);
+        for (const w of this.readyWaiters.splice(0)) w.fail();
       }
       else if (m.type === "audio" && m.id !== undefined) {
         this.waiting.get(m.id)?.ok({ pcm: m.pcm!, rate: m.rate! });
@@ -77,6 +88,7 @@ export class KokoroEngine implements SpeechEngine {
     };
     this.worker.onerror = () => {
       this.status = "failed";
+      for (const w of this.readyWaiters.splice(0)) w.fail();
       for (const w of this.waiting.values()) w.fail(new Error("the voice worker stopped"));
       this.waiting.clear();
     };
@@ -158,6 +170,81 @@ export function decodeWav(buf: ArrayBuffer): Pcm {
 const SPEED: Record<Tone, number> = { excited: 1.12, anticipation: 1.06, measured: 1.0, serious: 0.94, warm: 0.98, wry: 0.97 };
 
 /**
+ * The player's "Automatic" choice: Kokoro on this computer while it makes lines faster than they are said (a
+ * real-time factor, time to make ÷ length, under 0.8: a GPU, or a fast CPU), else Overline Cloud's voices when a
+ * server is connected, else Kokoro still with the browser's voice covering what it can't make in time. Measured once on
+ * a typical line as the model loads, then kept up to date from every line it makes
+ */
+export class AutoEngine implements SpeechEngine {
+  readonly id = "auto" as const;
+  private active: SpeechEngine;
+  private rtf = 0;
+  private measured = false;
+
+  constructor(
+    private readonly kokoro: KokoroEngine,
+    private readonly cloud: () => HttpSpeechEngine | null,
+    private readonly limit = 0.8
+  ) {
+    this.active = kokoro;
+  }
+
+  get status(): SpeechEngine["status"] {
+    return this.active.status;
+  }
+
+  get progress(): number {
+    return this.active.progress;
+  }
+
+  /** Which engine speaks now, and how fast this computer made its lines */
+  get using(): { id: VoiceEngineId; rtf: number } {
+    return { id: this.active.id, rtf: this.rtf };
+  }
+
+  warm(): void {
+    if (this.active !== this.kokoro) return this.active.warm();
+    this.kokoro
+      .whenReady()
+      .then(async () => {
+        if (this.measured) return;
+        this.measured = true;
+        const t0 = performance.now();
+        const p = await this.kokoro.synth("Lights out, and away they go, side by side down to the first corner.", "bf_emma", 1.05);
+        this.note((performance.now() - t0) / 1000 / Math.max(0.5, p.pcm.length / p.rate));
+      })
+      .catch(() => this.toCloud("Kokoro could not load"));
+  }
+
+  private note(rtf: number): void {
+    this.rtf = this.rtf ? this.rtf * 0.7 + rtf * 0.3 : rtf;
+    if (this.active === this.kokoro && this.rtf > this.limit) this.toCloud(`Kokoro makes a line in ${this.rtf.toFixed(2)}× its length here`);
+  }
+
+  private toCloud(why: string): void {
+    const c = this.cloud();
+    if (!c || this.active === c) return;
+    console.info(`[commentary] ${why}: Overline Cloud's voices speak instead`);
+    this.active = c;
+    c.warm();
+  }
+
+  async synth(text: string, voice: string, speed: number): Promise<Pcm> {
+    const e = this.active;
+    const t0 = performance.now();
+    const p = await e.synth(text, voice, speed);
+    if (e === this.kokoro) this.note((performance.now() - t0) / 1000 / Math.max(0.5, p.pcm.length / p.rate));
+    return p;
+  }
+}
+
+/** A line cut after its first sentence, so that sentence can be made, and heard, before the rest is ready */
+export function splitFirst(text: string): [string, string] | [string] {
+  const m = /^(.{12,}?[.!?])\s+(\S.{8,})$/s.exec(text.trim());
+  return m ? [m[1], m[2]] : [text];
+}
+
+/**
  * The booth's lines in neural voices, ducking under the engineer; any line not made within `waitMs` (or failing) is
  * said by the browser's voice so the booth never falls silent
  */
@@ -165,8 +252,9 @@ export class NaturalVoice implements VoiceOutput {
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
   private source: AudioBufferSourceNode | null = null;
-  private current: { line: CommentaryLine; onEnd: (said: number) => void; start: number; dur: number } | null = null;
-  private made = new Map<string, Promise<Pcm>>();
+  private current: { line: CommentaryLine; onEnd: (said: number) => void; start: number; dur: number; upTo: number } | null = null;
+  /** Each line made ahead: its first sentence, and the rest (made after it) */
+  private made = new Map<string, { first: Promise<Pcm>; rest: { text: string; pcm: Promise<Pcm> } | null }>();
   private level = 1;
   private ducked = false;
   /** Lines in a row the engine missed: past three, this computer can't keep up, and the engine rests for the session */
@@ -193,25 +281,30 @@ export class NaturalVoice implements VoiceOutput {
     return `${line.speaker}|${line.tone}|${line.text}`;
   }
 
-  /** Make a line ahead of saying it */
+  /** Make a line ahead of saying it: its first sentence first, so a slow computer can start it sooner */
   prepare(line: CommentaryLine): void {
     const k = this.key(line);
     if (this.made.has(k)) return;
     const e = this.engine();
     if (e.status === "failed" || this.resting) return;
     const v = this.voices()[line.speaker as Speaker];
+    const speed = SPEED[line.tone] ?? 1;
+    const [a, b] = splitFirst(line.text);
     const t0 = performance.now();
-    const p = e.synth(line.text, v, SPEED[line.tone] ?? 1);
-    p.then((x) => console.info(`[commentary] ${e.id} made ${(x.pcm.length / x.rate).toFixed(1)} s of ${line.speaker} in ${Math.round(performance.now() - t0)} ms`)).catch(() => {});
-    p.catch(() => this.made.delete(k));
-    this.made.set(k, p);
+    const first = e.synth(a, v, speed);
+    first.then((x) => console.info(`[commentary] ${e.id} made ${(x.pcm.length / x.rate).toFixed(1)} s of ${line.speaker} in ${Math.round(performance.now() - t0)} ms`)).catch(() => {});
+    const rest = b ? { text: b, pcm: first.then(() => e.synth(b, v, speed)) } : null;
+    rest?.pcm.catch(() => {});
+    first.catch(() => this.made.delete(k));
+    this.made.set(k, { first, rest });
     if (this.made.size > 24) this.made.delete(this.made.keys().next().value!);
   }
 
   speak(line: CommentaryLine, volume: number, onEnd: (said: number) => void): void {
     this.prepare(line);
-    const p = this.made.get(this.key(line));
-    if (!p || !this.available) return this.fallback.speak(line, volume, onEnd);
+    const m = this.made.get(this.key(line));
+    if (!m || !this.available) return this.fallback.speak(line, volume, onEnd);
+    const share = m.rest ? splitFirst(line.text)[0].length / line.text.length : 1;
     let settled = false;
     const timer = setTimeout(() => {
       if (settled) return;
@@ -223,13 +316,16 @@ export class NaturalVoice implements VoiceOutput {
       }
       this.fallback.speak(line, volume, onEnd);
     }, this.waitMs);
-    p.then(
+    m.first.then(
       (pcm) => {
         if (settled) return;
         settled = true;
         this.missed = 0;
         clearTimeout(timer);
-        this.play(line, pcm, volume, onEnd);
+        this.play(line, pcm, volume, onEnd, share, (whole) => {
+          if (!whole || !m.rest) return onEnd(whole ? 1 : share);
+          this.speakRest(line, m.rest, volume, onEnd, share);
+        });
       },
       () => {
         if (settled) return;
@@ -239,6 +335,42 @@ export class NaturalVoice implements VoiceOutput {
       }
     );
   }
+
+  /** The rest of a line after its first sentence: in the same voice if it is made within 2.5 s, else the browser's */
+  private speakRest(line: CommentaryLine, rest: { text: string; pcm: Promise<Pcm> }, volume: number, onEnd: (said: number) => void, share: number): void {
+    let settled = false;
+    const tail = { ...line, text: rest.text };
+    const said = (f: number) => onEnd(share + (1 - share) * f);
+    this.pending = () => {
+      settled = true;
+      said(0);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      this.pending = null;
+      this.fallback.speak(tail, volume, said);
+    }, 2500);
+    rest.pcm.then(
+      (pcm) => {
+        if (settled) return;
+        settled = true;
+        this.pending = null;
+        clearTimeout(timer);
+        this.play(tail, pcm, volume, said, 1, (whole) => said(whole ? 1 : 0));
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        this.pending = null;
+        clearTimeout(timer);
+        this.fallback.speak(tail, volume, said);
+      }
+    );
+  }
+
+  /** A line between its sentences, waiting for the rest: what `stop` ends */
+  private pending: (() => void) | null = null;
 
   private chain(): GainNode {
     if (this.ctx && this.gain) return this.gain;
@@ -262,7 +394,11 @@ export class NaturalVoice implements VoiceOutput {
     return gain;
   }
 
-  private play(line: CommentaryLine, p: Pcm, volume: number, onEnd: (said: number) => void): void {
+  /**
+   * Plays one made piece of a line, the first `upTo` of what `onEnd` counts. `done(true)` when it played to its end;
+   * `stop` calls `onEnd` with the share said instead, and `done` is not called
+   */
+  private play(line: CommentaryLine, p: Pcm, volume: number, onEnd: (said: number) => void, upTo: number, done: (whole: boolean) => void): void {
     const gain = this.chain();
     const ctx = this.ctx!;
     if (ctx.state === "suspended") void ctx.resume();
@@ -275,19 +411,24 @@ export class NaturalVoice implements VoiceOutput {
     gain.gain.cancelScheduledValues(ctx.currentTime);
     gain.gain.value = this.ducked ? this.level * this.duckLevel : this.level;
     this.source = src;
-    const cur = { line, onEnd, start: ctx.currentTime, dur: buf.duration };
+    const cur = { line, onEnd, start: ctx.currentTime, dur: buf.duration, upTo };
     this.current = cur;
     src.onended = () => {
       if (this.current !== cur) return;
       this.current = null;
       this.source = null;
-      onEnd(1);
+      done(true);
     };
     src.start();
   }
 
   stop(): void {
     this.fallback.stop();
+    if (this.pending) {
+      const p = this.pending;
+      this.pending = null;
+      p();
+    }
     const cur = this.current;
     if (!cur || !this.source || !this.ctx) return;
     this.current = null;
@@ -297,7 +438,8 @@ export class NaturalVoice implements VoiceOutput {
       /* already ended */
     }
     this.source = null;
-    cur.onEnd(cur.dur ? Math.min(1, (this.ctx.currentTime - cur.start) / cur.dur) : 0);
+    const f = cur.dur ? Math.min(1, (this.ctx.currentTime - cur.start) / cur.dur) : 0;
+    cur.onEnd(cur.upTo * f);
   }
 
   duck(on: boolean): "ducked" | "stopped" {
@@ -319,7 +461,9 @@ export function engineFor(): (s: VoiceSettings) => SpeechEngine | null {
   let server: HttpSpeechEngine | null = null;
   let serverUrl = "";
   let cloud: HttpSpeechEngine | null = null;
+  let auto: AutoEngine | null = null;
   return (s) => {
+    if (s.engine === "auto") return (auto ??= new AutoEngine((kokoro ??= new KokoroEngine()), () => (servicesConnection() ? (cloud ??= new HttpSpeechEngine("cloud", () => servicesConnection())) : null)));
     if (s.engine === "kokoro") return (kokoro ??= new KokoroEngine());
     if (s.engine === "server") {
       if (!server || serverUrl !== s.serverUrl) {
