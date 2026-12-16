@@ -144,6 +144,8 @@ const MEMBERS: Record<keyof SimulatorCar, MemberKind> = {
   towBrakeLossMs2: "localCall",
   aiBaseSpeedProfile: "localCall",
   createAiPeerCar: "localCall",
+  setPerformanceSpec: "call",
+  performanceSpec: "localCall",
 
   renderLeadS: "own",
   drawLapTimeS: "own",

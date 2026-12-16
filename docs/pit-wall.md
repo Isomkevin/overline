@@ -40,6 +40,8 @@ It also **speaks up unasked** when something needs a decision: tyres hot or cold
 
 The Paddock reads the career save (standings, next round, last result and its penalties) and the Overlord's memory. With no career under way it opens on a demo season.
 
+The Paddock now has a technical side too: the Factory, nine AI constructors, the Federation's technical regulations, deterministic hearings, and every car built to its own team's spec in the physics. It is documented in [paddock.md](paddock.md).
+
 ## Run
 
 ```bash

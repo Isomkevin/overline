@@ -120,6 +120,10 @@ export type RaceCommand =
       seed?: number;
       /** The field's own drivers (a career's rivals); absent: the game's (`aiDriversFor`) */
       drivers?: AiDriverDef[];
+      /** Each AI car's performance spec by driver code (the Paddock's constructors); absent: every car as configured */
+      specs?: Record<string, Partial<import("../performance-spec").CarPerformanceSpec>>;
+      /** Each car's pit crew by driver code, the player's as 'YOU' (pit/pit-crew.ts); absent: average crews */
+      crews?: Record<string, Partial<import("../pit/pit-crew").CrewAttributes>>;
     }
   | { type: "race"; op: "skill"; skill: number }
   | { type: "race"; op: "penalty"; seconds: number; dq?: boolean }
@@ -127,6 +131,9 @@ export type RaceCommand =
   | { type: "race"; op: "penalise"; seconds: number; reason: PenaltyReason; detail: string }
   /** The pit crew repaired the player's car */
   | { type: "race"; op: "repair" }
+  /** A stop called on the radio for the player's car on its autopilot (null: called off); the page's crew is done with it */
+  | { type: "race"; op: "playerPit"; compound: import("@/types/f1").TireCompound | null }
+  | { type: "race"; op: "playerCrewDone" }
   | { type: "race"; op: "conditions"; conditions: SessionConditions }
   | { type: "race"; op: "realism"; flags: SimRealismFlags }
   | { type: "race"; op: "restore"; poses: FieldCarRestorePose[]; rewindS: number; epoch?: number }

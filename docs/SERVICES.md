@@ -114,6 +114,14 @@ false) sells nothing: `POST /v1/checkout`, `/v1/store/checkout` and `/v1/market/
 - `GET /v1/market/{id}/file` → the zip: free and live for anyone; paid to its owner and creator (`402 not_owned` otherwise).
 - `POST /v1/market/{id}/checkout` → as the store's checkout.
 - `POST /v1/market/{id}/report` `{"reason", "contact"?}` (no key) → `201`: a rights holder's report, answered within 48 hours.
+- Listing kinds include `kit` (a team-kit skin pack: `kits` in mod.json). Catalogue entries carry a `kits` count
+  beside `cars`, `circuits` and `liveries`, so the game can tell what a package will bring in.
+
+**Into the game.** The menu's Overline Cloud section lists this account's catalogue (`/v1/me/catalogue`), each package
+with **Add to game** (`src/lib/commerce/market-import.ts`). The zip is checked against the catalogue's size and SHA-256
+as it downloads, then as any package. A copy that takes mods (the offline launcher, a clone) installs it whole. On the
+web, where the game serves no package files, its team kits are kept in the browser and the rest is named as waiting for
+the launcher. The catalogue's download links must allow the game's origin (CORS), as for the Mods panel.
 - `GET /v1/me/listings`, `GET /v1/me/earnings` → a creator's listings (with review status and notes) and earnings.
 
 ### Sponsors

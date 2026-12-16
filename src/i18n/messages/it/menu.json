@@ -25,6 +25,7 @@
     "lapTimesBest": "Migl. {time}",
     "settings": "Impostazioni",
     "credits": "Crediti",
+    "create": "Create",
     "mods": "Mod",
     "modsDetail": "{count, plural, one {# attiva} other {# attive}}",
     "feedback": "Feedback",

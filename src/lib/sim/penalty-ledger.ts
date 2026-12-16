@@ -21,6 +21,7 @@ export type PenaltyReason =
   | "unsafe_rejoin"
   | "unsportsmanlike"
   | "pit_speeding"
+  | "unsafe_release"
   | "pit_stop_missed"
   | "compound_rule_missed";
 

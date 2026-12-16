@@ -4,6 +4,9 @@ import { evaluateSampleLateralHeightM } from "@/lib/track-data";
 import { createGltfLoader } from "@/lib/render/gltf-loader";
 import { withBasePath } from "@/lib/base-path";
 import { attachSceneryInstances } from "@/lib/render/scenery-instances";
+import { buildLandLife } from "@/lib/render/land-life";
+import { buildFlora, floraTint, FLORA, type FloraBiome, type FloraKind, type FloraSpot } from "@/lib/render/biome-flora";
+import { buildBuildings, buildStreets, FOOT, placeBuildings, type BuildingSpot, type LandSite, type Settlement, type Street } from "@/lib/render/land-buildings";
 
 /**
  * Overline: the land round a circuit whose own model can't be had (it is missing, or sealed for builds without the
@@ -46,7 +49,9 @@ export interface ProceduralTerrainOptions {
    * The land's palette: "savanna" (grass and dry grass, red earth: East Africa's highlands) or "temperate" (greener
    * meadow and woodland, brown earth). Default savanna
    */
-  biome?: "savanna" | "temperate";
+  biome?: "savanna" | "temperate" | "arid" | "coastal" | "highland";
+  /** What stands round it: farms and villages (default), a town, or a city (trackgen/identity.ts circuitSettlement) */
+  settlement?: Settlement;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -625,9 +630,74 @@ interface Palette {
   mud: THREE.Color;
   /** How much of the dry grass shows (0..1) */
   dryShare: number;
+  /**
+   * The woods' canopy seen from afar, and how much of it the land shows where the wood noise runs high (biome-flora.ts
+   * plants its woods by the same noise): beyond the modelled trees the far hills still read as forested
+   */
+  canopy?: THREE.Color;
+  canopyShare?: number;
+  /** biome-flora.ts's `cover` for this land, so the canopy follows the woods */
+  woodCover?: number;
+  /** Snow on the high far ridges (the highlands) */
+  snowAbove?: number;
 }
 
-const PALETTES: Record<"savanna" | "temperate", Palette> = {
+const PALETTES: Record<"savanna" | "temperate" | "arid" | "coastal" | "highland", Palette> = {
+  // desert: sand and ochre, scrub where there is any, little green
+  arid: {
+    grass: new THREE.Color("#a08a55"),
+    grassLush: new THREE.Color("#7d7a45"),
+    dry: new THREE.Color("#c9ae78"),
+    straw: new THREE.Color("#d8bf8a"),
+    earth: new THREE.Color("#b5733f"),
+    earthDark: new THREE.Color("#8c5530"),
+    verge: new THREE.Color("#9c8a52"),
+    farmA: new THREE.Color("#a99a62"),
+    farmB: new THREE.Color("#c2a86e"),
+    farmC: new THREE.Color("#8a8350"),
+    banana: new THREE.Color("#6a7040"),
+    mud: new THREE.Color("#8a6a45"),
+    dryShare: 1,
+  },
+  // by the sea: bright grass, pale sandy earth
+  coastal: {
+    grass: new THREE.Color("#5f8a3a"),
+    grassLush: new THREE.Color("#4a7a33"),
+    dry: new THREE.Color("#b9b07a"),
+    straw: new THREE.Color("#d6cc95"),
+    earth: new THREE.Color("#c2a77a"),
+    earthDark: new THREE.Color("#9c8660"),
+    verge: new THREE.Color("#5c8a38"),
+    farmA: new THREE.Color("#6a9440"),
+    farmB: new THREE.Color("#aaa865"),
+    farmC: new THREE.Color("#4f8036"),
+    banana: new THREE.Color("#3a6a2e"),
+    mud: new THREE.Color("#8d7a5a"),
+    dryShare: 0.5,
+    canopy: new THREE.Color("#2f5a2a"),
+    canopyShare: 0.45,
+    woodCover: 0.02,
+  },
+  // highlands: dark wet grass, grey rock, peat
+  highland: {
+    grass: new THREE.Color("#3f6332"),
+    grassLush: new THREE.Color("#2f5228"),
+    dry: new THREE.Color("#6c7a50"),
+    straw: new THREE.Color("#8b8a62"),
+    earth: new THREE.Color("#6a6660"),
+    earthDark: new THREE.Color("#4a4744"),
+    verge: new THREE.Color("#3d6230"),
+    farmA: new THREE.Color("#466b36"),
+    farmB: new THREE.Color("#7c8358"),
+    farmC: new THREE.Color("#33582b"),
+    banana: new THREE.Color("#2a4a24"),
+    mud: new THREE.Color("#433b30"),
+    dryShare: 0.2,
+    canopy: new THREE.Color("#1d3523"),
+    canopyShare: 0.92,
+    woodCover: 0.18,
+    snowAbove: 150,
+  },
   savanna: {
     grass: new THREE.Color("#58752a"),
     grassLush: new THREE.Color("#3e6322"),
@@ -657,9 +727,13 @@ const PALETTES: Record<"savanna" | "temperate", Palette> = {
     banana: new THREE.Color("#2e5426"),
     mud: new THREE.Color("#4a4232"),
     dryShare: 0.35,
+    canopy: new THREE.Color("#2b4a22"),
+    canopyShare: 0.8,
+    woodCover: 0.08,
   },
 };
 let C: Palette = PALETTES.savanna;
+const _w = new THREE.Color();
 
 function hash2(i: number, j: number): number {
   let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263);
@@ -693,10 +767,18 @@ function colourAt(land: Land, x: number, z: number, p: Point, slope: number, out
     _c.multiplyScalar(0.9 + 0.2 * hash2(iv, iu));
     out.lerp(_c, farm * 0.85);
   }
+  // The woods from afar: dark canopy where the flora's wood noise runs high, out past the modelled trees
+  if (C.canopy && C.canopyShare) {
+    const wood = smooth(0.0, 0.4, noise.fbm(x / 260 + 40, z / 260 - 90, 3) + (C.woodCover ?? 0));
+    const away = smooth(200, 900, p.past);
+    out.lerp(_c.copy(C.canopy).multiplyScalar(0.85 + 0.3 * n3), wood * away * C.canopyShare * (1 - smooth(0.5, 0.8, slope)));
+  }
   // Red earth where the land is cut steep, and in worn patches
   const bare = Math.max(smooth(0.42, 0.75, slope), smooth(0.45, 0.7, n2) * 0.45 * (1 - farm));
   out.lerp(C.earth, bare);
   out.lerp(C.earthDark, smooth(0.75, 1.1, slope) * 0.5);
+  // Snow on the far high ridges
+  if (C.snowAbove !== undefined && p.y > C.snowAbove) out.lerp(_w.setRGB(0.92, 0.94, 0.97), smooth(C.snowAbove, C.snowAbove + 60, p.y + n1 * 30) * (1 - smooth(0.6, 0.95, slope) * 0.6));
   // Wet margin round the water
   if (p.shore < 30) out.lerp(C.mud, (1 - smooth(-2, 30, p.shore)) * 0.8);
 }
@@ -903,7 +985,9 @@ interface Spot {
   tint: number;
 }
 
-function placeTrees(land: Land, rand: () => number, light: boolean): Record<Model, Spot[]> {
+function placeTrees(land: Land, rand: () => number, light: boolean, biome: ProceduralTerrainOptions["biome"] = "savanna"): Record<Model, Spot[]> {
+  // acacias are the savanna's: elsewhere the biome's own flora stands (biome-flora.ts), and only the shrubs stay
+  const acacias = biome === "savanna" || biome === undefined;
   const { field, noise } = land;
   const spots: Record<Model, Spot[]> = { acacia: [], shrub: [] };
   const reachOut = 1700;
@@ -924,6 +1008,7 @@ function placeTrees(land: Land, rand: () => number, light: boolean): Record<Mode
       pAcacia *= 0.35 + 0.65 * smooth(18, 140, past);
       if (shore < 70) pAcacia = Math.max(pAcacia, 0.55 * (1 - smooth(8, 70, shore)));
       const p = heightAt(land, jx, jz);
+      if (!acacias) pAcacia = 0;
       if (rand() < pAcacia) {
         spots.acacia.push({ x: jx, y: p.y - 0.15, z: jz, yaw: rand() * Math.PI * 2, scale: 0.75 + rand() * 0.55, tint: 0.85 + rand() * 0.25 });
       } else if (rand() < 0.16 + 0.25 * smooth(0.1, 0.6, grove) && past < 900) {
@@ -933,6 +1018,126 @@ function placeTrees(land: Land, rand: () => number, light: boolean): Record<Mode
   }
   return spots;
 }
+
+/**
+ * The biome's own flora (biome-flora.ts): woods where a slow noise runs high, thinning toward the circuit, single
+ * trees in the open, boulders and scrub, palms along a coast's water. Candidates every 16 m within 600 m of the walls,
+ * every 32 m out to the hills (a light device: twice as far apart)
+ */
+function placeFlora(land: Land, rand: () => number, light: boolean, biome: FloraBiome): Record<FloraKind, FloraSpot[]> {
+  const { field, noise } = land;
+  const rules = FLORA[biome];
+  const spots: Record<FloraKind, FloraSpot[]> = { conifer: [], broadleaf: [], palm: [], rock: [], scrub: [] };
+  const reachOut = 1900;
+  const pickTree = (r: number): FloraKind => {
+    let acc = 0;
+    for (const [k, w] of rules.mix) if (r < (acc += w)) return k;
+    return rules.mix[rules.mix.length - 1][0];
+  };
+  const pastOf = new Map<FloraSpot, number>();
+  // how far a point is from the circuit: the lookup only searches a few hundred metres, so past that the distance out
+  // of the circuit's bounds stands in
+  const awayOf = (x: number, z: number, past: number) => {
+    const dx = Math.max(field.minX - x, 0, x - field.maxX);
+    const dz = Math.max(field.minZ - z, 0, z - field.maxZ);
+    return Math.max(past, Math.hypot(dx, dz));
+  };
+  // clear of the walls with room to spare, against the widest wall a few samples either way (where the walls step out
+  // round a pit lane, the nearest sample's own can be the narrow one)
+  const N = field.reach.length;
+  const clear = (x: number, z: number) => {
+    const n = field.nearest(x, z, 8);
+    if (n.k < 0) return true;
+    let r = 0;
+    for (let i = -6; i <= 6; i++) r = Math.max(r, field.reach[(n.k + i + N) % N]);
+    return n.d - r >= 20;
+  };
+  const put = (kind: FloraKind, x: number, z: number, scale: number) => {
+    if (!clear(x, z)) return;
+    const p = heightAt(land, x, z);
+    const s: FloraSpot = { x, y: p.y - (kind === "rock" ? 0.3 : 0.1), z, yaw: rand() * Math.PI * 2, scale, tint: floraTint(biome, kind, rand(), new THREE.Color()) };
+    spots[kind].push(s);
+    pastOf.set(s, awayOf(x, z, p.past));
+  };
+  const near = light ? 32 : 16;
+  for (let x = field.minX - reachOut; x <= field.maxX + reachOut; x += near) {
+    for (let z = field.minZ - reachOut; z <= field.maxZ + reachOut; z += near) {
+      const n0 = field.nearest(x, z, 8);
+      const past0 = awayOf(x, z, n0.k >= 0 ? n0.d - field.reach[n0.k] : n0.d);
+      // far out, one candidate in four
+      if (past0 > 600 && (Math.round(x / near) % 2 !== 0 || Math.round(z / near) % 2 !== 0)) continue;
+      const step = past0 > 600 ? near * 2 : near;
+      const jx = x + (rand() - 0.5) * step * 0.9;
+      const jz = z + (rand() - 0.5) * step * 0.9;
+      const n = field.nearest(jx, jz, 8);
+      const past = awayOf(jx, jz, n.k >= 0 ? n.d - field.reach[n.k] : n.d);
+      if (past < 22 || past > reachOut) continue;
+      const shore = lakeShoreDist(land.lake, jx, jz);
+      if (shore < 6) continue;
+      const wood = smooth(-0.05, 0.35, noise.fbm(jx / 260 + 40, jz / 260 - 90, 3) + rules.cover);
+      // far out a candidate stands for four: the chance scaled up (and the woods' clusters) to keep them as thick
+      // past 900 m the woods are the land's canopy colour, with only a thin scatter of modelled trees standing out
+      const far = step > near ? (past > 900 ? 0.45 : 2.2) : 1;
+      let pTree = (rules.open + (rules.wood - rules.open) * wood) * (0.3 + 0.7 * smooth(22, 160, past)) * far;
+      if (rules.shore && shore < 60) pTree = Math.max(pTree, 0.5 * (1 - smooth(6, 60, shore)));
+      const r = rand();
+      if (r < pTree) {
+        const kind = rules.shore && shore < 60 && rand() < 0.8 ? rules.shore : pickTree(rand());
+        put(kind, jx, jz, (kind === "conifer" ? 0.8 : 0.75) + rand() * 0.6);
+        // deep in a wood the trees stand close: two or three more round this one
+        if (wood > 0.6 && kind !== "palm" && past < 900) {
+          const more = wood > 0.85 ? 3 : 2;
+          for (let i = 0; i < more; i++) {
+            const a = rand() * Math.PI * 2, d = 4 + rand() * step * 0.45;
+            const x2 = jx + Math.cos(a) * d, z2 = jz + Math.sin(a) * d;
+            const n2 = field.nearest(x2, z2, 8);
+            if ((n2.k >= 0 ? n2.d - field.reach[n2.k] : n2.d) < 22 || lakeShoreDist(land.lake, x2, z2) < 6) continue;
+            put(rand() < 0.85 ? kind : pickTree(rand()), x2, z2, (kind === "conifer" ? 0.75 : 0.7) + rand() * 0.6);
+          }
+        }
+      } else if (r < pTree + rules.rocks * far) {
+        put("rock", jx, jz, 0.5 + rand() * 1.4);
+      } else if (r < pTree + rules.rocks * far + rules.scrub && past < 900) {
+        put("scrub", jx, jz, 0.7 + rand() * 0.8);
+      }
+    }
+  }
+  // A budget for what the GPU draws: everything within 300 m of the walls, the rest thinned evenly to fit
+  const cap = light ? 14000 : 48000;
+  const total = Object.values(spots).reduce((n, l) => n + l.length, 0);
+  if (total > cap) {
+    const nearCount = [...pastOf.values()].filter((p) => p < 300).length;
+    const keep = Math.max(0, (cap - nearCount) / Math.max(1, total - nearCount));
+    for (const kind of Object.keys(spots) as FloraKind[]) spots[kind] = spots[kind].filter((s) => (pastOf.get(s) ?? 0) < 300 || rand() < keep);
+  }
+  return spots;
+}
+
+/** The land as the buildings see it (land-buildings.ts) */
+function landSite(land: Land): LandSite {
+  const { field } = land;
+  return {
+    heightAt: (x, z) => heightAt(land, x, z).y,
+    away: (x, z) => {
+      const n = field.nearest(x, z, 8);
+      const past = n.k >= 0 ? n.d - field.reach[n.k] : n.d;
+      const dx = Math.max(field.minX - x, 0, x - field.maxX);
+      const dz = Math.max(field.minZ - z, 0, z - field.maxZ);
+      return Math.max(past, Math.hypot(dx, dz));
+    },
+    wet: (x, z) => lakeShoreDist(land.lake, x, z) < 25,
+    minX: field.minX,
+    maxX: field.maxX,
+    minZ: field.minZ,
+    maxZ: field.maxZ,
+  };
+}
+
+const seedOf = (id: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return h >>> 0;
+};
 
 /** The trees, in the tile and level layout of a foliage file, for attachSceneryInstances */
 function buildTreeTiles(models: Map<Model, LevelSpec[]>, spots: Record<Model, Spot[]>): THREE.Group {
@@ -990,6 +1195,8 @@ export function proceduralLandProbe(o: ProceduralTerrainOptions): {
   heightAt: (x: number, z: number) => number;
   lake: { cx: number; cz: number; waterY: number; shoreDist: (x: number, z: number) => number } | null;
   trees: { acacia: { x: number; y: number; z: number }[]; shrub: { x: number; y: number; z: number }[] };
+  flora: Record<FloraKind, FloraSpot[]> | null;
+  buildings: BuildingSpot[];
   build: () => THREE.Mesh;
 } {
   const rand = rngFor(`${o.id}:terrain`);
@@ -1000,7 +1207,9 @@ export function proceduralLandProbe(o: ProceduralTerrainOptions): {
   return {
     heightAt: (x, z) => heightAt(land, x, z).y,
     lake: lake ? { cx: lake.cx, cz: lake.cz, waterY: lake.waterY, shoreDist: (x, z) => lakeShoreDist(lake, x, z) } : null,
-    trees: placeTrees(land, rngFor(`${o.id}:trees`), o.light === true),
+    trees: placeTrees(land, rngFor(`${o.id}:trees`), o.light === true, o.biome),
+    flora: o.biome && o.biome !== "savanna" ? placeFlora(land, rngFor(`${o.id}:flora`), o.light === true, o.biome) : null,
+    buildings: placeBuildings(landSite(land), o.biome ?? "savanna", seedOf(`${o.id}:buildings`), [], o.light === true, [], o.settlement ?? "rural"),
     build: () => buildTerrainMesh(land, rngFor(`${o.id}:terrain`), o.light === true, PALETTES[o.biome ?? "savanna"]),
   };
 }
@@ -1012,6 +1221,8 @@ export interface ProceduralLand {
   heightAt: (x: number, z: number) => number;
   /** Whether a point is in or at the edge of the lake (8 m) */
   inLake: (x: number, z: number) => boolean;
+  /** Plants the biome's flora, clear of these circles (the venue's buildings); once */
+  plant: (keepOut?: readonly { x: number; z: number; r: number }[]) => void;
 }
 
 /**
@@ -1021,7 +1232,7 @@ export interface ProceduralLand {
 export function buildProceduralLand(o: ProceduralTerrainOptions, onTrees?: () => void): ProceduralLand {
   const group = new THREE.Group();
   group.name = "Overline_Procedural_Terrain";
-  if (o.samples.length < 4) return { group, heightAt: () => 0, inLake: () => false };
+  if (o.samples.length < 4) return { group, heightAt: () => 0, inLake: () => false, plant: () => {} };
   const rand = rngFor(`${o.id}:terrain`);
   const noise = new Noise2(rand);
   const field = new TrackField(o.samples, o.wallOuterAt, o.pavedOuterAt);
@@ -1030,12 +1241,60 @@ export function buildProceduralLand(o: ProceduralTerrainOptions, onTrees?: () =>
   const light = o.light === true;
   group.add(buildTerrainMesh(land, rand, light, PALETTES[o.biome ?? "savanna"]));
   if (lake) group.add(buildLakeMesh(lake));
+  // the biome's own woods, palms and rocks (no file to wait for), planted once the venue's buildings are placed so
+  // none stands in a stand or a garage (`plant`); the savanna's acacias come with the foliage file
+  // The land's villages and farmsteads, then its trees clear of them (and of the venue's buildings, `keepOut`)
+  let planted = false;
+  const clearings: { x: number; z: number; r: number }[] = [];
+  // the clearings by 64 m cell, so thousands of trees test only the few near them
+  const cells = new Map<string, { x: number; z: number; r: number }[]>();
+  const index = () => {
+    cells.clear();
+    for (const c of clearings) {
+      const span = Math.ceil((c.r + 8) / 64);
+      const ci = Math.floor(c.x / 64), cj = Math.floor(c.z / 64);
+      for (let i = -span; i <= span; i++) for (let j = -span; j <= span; j++) {
+        const k = `${ci + i}:${cj + j}`;
+        (cells.get(k) ?? cells.set(k, []).get(k)!).push(c);
+      }
+    }
+  };
+  const cleared = (x: number, z: number, pad: number) => (cells.get(`${Math.floor(x / 64)}:${Math.floor(z / 64)}`) ?? []).some((f) => Math.hypot(f.x - x, f.z - z) < f.r + pad);
+  const plant = (keepOut: readonly { x: number; z: number; r: number }[] = []) => {
+    if (planted) return;
+    planted = true;
+    const biome = o.biome ?? "savanna";
+    const site = landSite(land);
+    const streets: Street[] = [];
+    const buildings = placeBuildings(site, biome, seedOf(`${o.id}:buildings`), keepOut, light, streets, o.settlement ?? "rural");
+    if (buildings.length) group.add(buildBuildings(buildings, biome));
+    const roads = buildStreets(streets, site.heightAt, site.wet);
+    if (roads) group.add(roads);
+    // cars on the streets and the roads, people and lamps in a town or a city
+    const life = buildLandLife(streets, site.heightAt, site.wet, seedOf(`${o.id}:life`), light);
+    group.add(life.group);
+    // `?profile`: where they stand, for pictures (the free camera)
+    if (typeof window !== "undefined" && /[?&]profile/.test(window.location?.search ?? ""))
+      (window as unknown as { __lcBuildings?: unknown }).__lcBuildings = buildings.map((b) => ({ kind: b.kind, x: b.x, y: b.y, z: b.z }));
+    clearings.push(...keepOut, ...buildings.map((b) => ({ x: b.x, z: b.z, r: FOOT[b.kind] * b.scale + 3 })));
+    for (const st of streets) {
+      const len = Math.hypot(st.x1 - st.x0, st.z1 - st.z0);
+      for (let d = 0; d <= len; d += 8) clearings.push({ x: st.x0 + ((st.x1 - st.x0) * d) / len, z: st.z0 + ((st.z1 - st.z0) * d) / len, r: 3 });
+    }
+    index();
+    if (biome === "savanna") return;
+    const spots = placeFlora(land, rngFor(`${o.id}:flora`), light, biome);
+    for (const k of Object.keys(spots) as FloraKind[]) spots[k] = spots[k].filter((s) => !cleared(s.x, s.z, 4));
+    group.add(buildFlora(spots, 500, { x: field.cx, z: field.cz, r: 700 }));
+  };
   if (o.foliageUrl || o.foliage) {
     const treeRand = rngFor(`${o.id}:trees`);
     void loadFoliageScene(o).then((scene) => {
       const models = scene ? foliageModels(scene) : null;
       if (!models) return;
-      const tiles = buildTreeTiles(models, placeTrees(land, treeRand, light));
+      const trees = placeTrees(land, treeRand, light, o.biome);
+      for (const k of Object.keys(trees) as Model[]) trees[k] = trees[k].filter((s) => !cleared(s.x, s.z, 3));
+      const tiles = buildTreeTiles(models, trees);
       const holder = new THREE.Group();
       holder.name = "Overline_Procedural_Foliage_Root";
       group.add(holder);
@@ -1044,7 +1303,7 @@ export function buildProceduralLand(o: ProceduralTerrainOptions, onTrees?: () =>
       onTrees?.();
     });
   }
-  return { group, heightAt: (x, z) => heightAt(land, x, z).y, inLake: (x, z) => lakeShoreDist(lake, x, z) < 8 };
+  return { group, heightAt: (x, z) => heightAt(land, x, z).y, inLake: (x, z) => lakeShoreDist(lake, x, z) < 8, plant };
 }
 
 /** The land's meshes alone (buildProceduralLand) */

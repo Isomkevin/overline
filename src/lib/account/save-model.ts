@@ -14,6 +14,7 @@ import { SAVE_DOC_VERSION, SHA256_HEX_RE, type CloudBestLap, type SaveDoc, type 
 import type { FirstSyncChoice, SaveSummary } from "./account-store";
 import type { AudioSettings, InterfaceSettings, PlayerSettings } from "@/lib/settings/player-settings";
 import { RACE_HISTORY_MAX } from "@/lib/sim/race-history";
+import { DEFAULT_COMMENTARY } from "@/lib/commentary/config";
 
 // ---------------------------------------------------------------------------------------------------------------
 // What is stored where
@@ -244,6 +245,7 @@ export const AUDIO_SPLIT = {
   raceEngineer: "account",
   raceEngineerVolume: "device",
   raceEngineerCaptions: "account",
+  commentary: "account",
   engineerAi: "device",
 } as const satisfies Record<keyof AudioSettings, "account" | "device">;
 
@@ -334,7 +336,7 @@ const fieldHash = (field: string, value: unknown) => hashValue(accountShare(fiel
  * suite checks every member against the fields as they were then, and these defaults against the settings' own.
  */
 export const LATER_ACCOUNT_MEMBERS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-  audio: { spotter: false, spotterVoice: "jim", spotterRadio: true, raceEngineer: "standard", raceEngineerCaptions: true },
+  audio: { spotter: false, spotterVoice: "jim", spotterRadio: true, raceEngineer: "standard", raceEngineerCaptions: true, commentary: DEFAULT_COMMENTARY },
   race: { pitStops: 0, cloneRival: true, sharedClones: true },
   profile: { anonymousUsage: true },
 };

@@ -172,8 +172,8 @@ function main1(): void {
       same(sorted(ACCOUNT_SETTINGS_FIELDS), sorted(["assistPreset", "racingLine", "pitGuide", "autoGearbox", "autoClutch", "autoOvertake", "ghost", "profile", "liveryId", "customLivery", "camera", "aiSkill", "race", "realism", "practiceDamage", "objectDetection", "conditions", "timeOfDayChosen", "library", "audio", "ui"]))
     );
     check(
-      "music and spotter choices and units follow the account, volumes and scale stay",
-      same(sorted(Object.entries(AUDIO_SPLIT).filter(([, s]) => s === "account").map(([k]) => k)), ["musicMuted", "musicOff", "raceEngineer", "raceEngineerCaptions", "raceMusicOn", "spotter", "spotterRadio", "spotterVoice"]) &&
+      "music, spotter and commentary choices and units follow the account, volumes and scale stay",
+      same(sorted(Object.entries(AUDIO_SPLIT).filter(([, s]) => s === "account").map(([k]) => k)), ["commentary", "musicMuted", "musicOff", "raceEngineer", "raceEngineerCaptions", "raceMusicOn", "spotter", "spotterRadio", "spotterVoice"]) &&
         same(sorted(Object.entries(UI_SPLIT).filter(([, s]) => s === "account").map(([k]) => k)), ["palette", "units"])
     );
   }

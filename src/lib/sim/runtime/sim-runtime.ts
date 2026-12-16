@@ -327,6 +327,8 @@ export class SimRuntime {
         } else built = this.buildField(car, command.opponents, command.skill, command.seed, command.drivers);
         const { field, env } = built;
         if (field.skill !== command.skill) field.setSkill(command.skill);
+        field.setCarSpecs(command.specs ?? null);
+        field.setCarCrews(command.crews ?? null);
         env.setSimRealism(command.realism);
         // The page's weather before the start (the cars plan their first laps on its grip) and again after the start's
         // reset of the road: a change of conditions starts the road over from the page's
@@ -389,6 +391,12 @@ export class SimRuntime {
         return;
       case "repair":
         this.race?.field.repairPlayerDamage();
+        return;
+      case "playerPit":
+        this.race?.field.setPlayerPitCall(command.compound ? { compound: command.compound } : null);
+        return;
+      case "playerCrewDone":
+        this.race?.field.playerCrewDone();
         return;
       case "conditions":
         this.race?.env.setConditions(command.conditions);

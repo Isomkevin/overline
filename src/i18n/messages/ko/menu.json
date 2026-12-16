@@ -25,6 +25,7 @@
     "lapTimesBest": "최고 {time}",
     "settings": "설정",
     "credits": "크레딧",
+    "create": "Create",
     "mods": "모드",
     "modsDetail": "{count, plural, other {#개 켜짐}}",
     "feedback": "피드백",

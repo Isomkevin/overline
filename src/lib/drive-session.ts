@@ -348,7 +348,20 @@ import { ClipSampleWindow, mixTapAvailable, startMixTap, type MixTap } from "@/l
 import { PitStopManager } from "@/lib/sim/pit/pit-stop";
 import { withPlayerPit } from "@/lib/broadcast/player-pit";
 import { pitBoxIndex } from "@/lib/sim/pit/ai-pit";
+import { crewErrorText } from "@/lib/sim/pit/pit-crew";
 import { createPitBoxVisual } from "@/lib/render/pit-box-visual";
+import type { PitBox } from "@/lib/sim/pit/pit-lane";
+import { createPitCrewVisual, crewColourFor, type PitCrewEntry } from "@/lib/render/pit-crew-visual";
+import { logRaceStop } from "@/lib/paddock/pit-log";
+import { createCommentary } from "@/lib/commentary";
+import { applyPreset as applyCommentaryPreset } from "@/lib/commentary/config";
+import { PitStopSounds } from "@/lib/audio/pit-stop-sounds";
+import { PitCameraDirector } from "@/lib/render/pit-camera";
+import { PaddockRaceLink } from "@/lib/paddock/paddock-race-link";
+import { createRaceGarage, type RaceGarage } from "@/lib/render/race-garage";
+import { chosenKit, onKitsChange } from "@/lib/mods/team-kit";
+import { setLandNight } from "@/lib/render/land-life";
+import { GARAGE_BAY, hideGarageBay, showGarageBay } from "@/lib/render/procedural-venue";
 import { createPitGuideVisual } from "@/lib/render/pit-guide-visual";
 import { pitGuideWanted } from "@/lib/sim/pit/pit-guide";
 import { VrPresenter } from "@/lib/vr/vr-presenter";
@@ -1445,6 +1458,8 @@ export class DriveSession {
     // Controller input events where the browser has them (gamepad-events.ts), else polling as always
     setGamepadEvents(settings.gamepadEvents);
     let raceOverride: RaceOverride | null = null;
+    /** Engineer mode (a career round's Paddock): the player took the wheel from the AI driver with the autopilot key */
+    let engineerHandsOn = false;
     /** Watches a career round for the plays the Paddock adopted; renewed at every start of the round */
     let playWatch: PlayWatch | null = null;
     let playStartHeld = false;
@@ -1492,6 +1507,9 @@ export class DriveSession {
     };
     this.setRaceOverride = (override) => {
       raceOverride = override;
+      engineerHandsOn = false;
+      // Out of a career round the player's car is the car as configured again; in one, the team's spec
+      physics.setPerformanceSpec?.(override?.paddock?.playerSpec ?? null);
       newPlayWatch();
       // The spare field was built for the player's own race
       aiFieldSpare = null;
@@ -1774,6 +1792,8 @@ export class DriveSession {
     this.toggleAutopilot = () => {
       if (disposed || raceNow().kind === "mp" || coolDown.active) return;
       physics.aiAutopilot = !physics.aiAutopilot;
+      // In engineer mode the key is the one way to take the wheel, and to give it back
+      engineerHandsOn = !physics.aiAutopilot;
     };
     // A circuit switch remounts this component: its track and warm-up load again (the car models stay cached)
     assetProgress.reset(["track", "opponents", "shaders"]);
@@ -1951,11 +1971,17 @@ export class DriveSession {
       return peers;
     };
     /** A new AI field round the player's car, of the race setup's size, at the player's chosen skill */
-    const buildAiField = (car: SimulatorCar) =>
-      new AiOpponentField(track, car, driversNow(raceSetupNow().opponents), getTrackEnv(), {
+    const buildAiField = (car: SimulatorCar) => {
+      // A career round's cars are built to the Paddock's specs (performance-spec.ts): the player's team's on the
+      // player's car, each rival constructor's on its drivers' cars
+      car.setPerformanceSpec?.(raceOverride?.paddock?.playerSpec ?? null);
+      return new AiOpponentField(track, car, driversNow(raceSetupNow().opponents), getTrackEnv(), {
         skill: aiSkillNow(),
         peers: takeSparePeers(car),
+        specs: raceOverride?.paddock?.specs,
+        crews: raceOverride?.paddock?.crews,
       });
+    };
     /**
      * The next race's grid slots, settled ahead on a throwaway AI car each, one per idle slice once the spare field is
      * built. A new field's AI cars are all alike, so the start then copies these settles (`settle-memo.ts`) instead of
@@ -2027,7 +2053,11 @@ export class DriveSession {
         // the worker's field is given the drivers outright when a clone races or the Overlord set the field (its own
         // roster has neither the clone nor the nemesis)
         const named = raceOverride?.drivers ?? (drivers.some((d) => d.cloneLaps || d.clonePlayer) || activePlanFor(trackId) ? drivers : undefined);
-        return new WorkerAiField(link, getTrackEnv(), car, drivers.length, aiSkillNow(), () => car.groundQuery ?? null, named);
+        car.setPerformanceSpec?.(raceOverride?.paddock?.playerSpec ?? null);
+        const wf = new WorkerAiField(link, getTrackEnv(), car, drivers.length, aiSkillNow(), () => car.groundQuery ?? null, named);
+        wf.specs = raceOverride?.paddock?.specs;
+        wf.crews = raceOverride?.paddock?.crews;
+        return wf;
       }
       const spare = aiFieldSpare;
       aiFieldSpare = null;
@@ -2590,6 +2620,44 @@ export class DriveSession {
     let pitBoxVisual = pitStop.box ? createPitBoxVisual(pitStop.box) : null;
     let pitBoxShownIndex = pitStop.box?.index ?? -1;
     if (pitBoxVisual) scene.add(pitBoxVisual.group);
+    /**
+     * The pit cameras (render/pit-camera.ts): while the autopilot (engineer mode) has the player's car and it stops, the
+     * broadcast's pit shots frame the stop. A driver at the wheel keeps their own camera.
+     */
+    const pitCam = new PitCameraDirector();
+    const pitShotWanted = (): boolean => {
+      const st = physics.telemetry.pit?.state;
+      return Boolean(
+        pitStop.box && pitStop.lane && physics.aiAutopilot && pitStop.enabled && (st === "lane" || st === "boxing" || st === "service" || st === "release")
+      );
+    };
+    const placePitCamera = (): boolean => {
+      const pit = physics.telemetry.pit;
+      const box = pitStop.box;
+      const lane = pitStop.lane;
+      if (!pit || !box || !lane || !pitShotWanted()) {
+        pitCam.off();
+        return false;
+      }
+      pitCam.frame({ state: pit.state, box, lane, car: physics.worldPosition, service: pitStop.service, nowMs: performance.now() }, camera);
+      return true;
+    };
+    /** The crews at the boxes of the cars stopping (pit-crew-visual.ts), acting out their crew's plan */
+    const pitCrews = track.pitLane ? createPitCrewVisual() : null;
+    /** The player's team garage in the pit lane (race-garage.ts), built once the player's box is known */
+    let raceGarage: RaceGarage | null = null;
+    const pitSounds = new PitStopSounds();
+    let raceGarageBay: number | null = null;
+    /** The player's team colour: the Paddock's team in a career round, the game's volt otherwise */
+    const playerTeamColour = (): string => {
+      const c = (raceOverride as RaceOverride | null)?.paddock?.team?.colour ?? "";
+      return /^#[0-9a-f]{6}$/i.test(c) ? c : "#ccff00";
+    };
+    if (pitCrews) scene.add(pitCrews.group);
+    /** The team kit the player's crew wears (team-kit.ts), read again when the kits change */
+    let playerKit = chosenKit(playerTeamColour());
+    const offKits = onKitsChange(() => (playerKit = chosenKit(playerTeamColour())));
+    const pitCrewEntries: PitCrewEntry[] = [];
     /** The way into the player's box once the stop is called (pit-guide.ts), on its own setting; built on the first call */
     const pitGuide = createPitGuideVisual(track);
     scene.add(pitGuide.group);
@@ -5615,6 +5683,26 @@ export class DriveSession {
     // Overline's race engineer (sim/race-engineer.ts): calls read off the telemetry and race status below
     const engineer = new RaceEngineer();
     const engineerVoice = new EngineerVoice();
+    // The race commentary (lib/commentary): the booth follows the race from its status; the engineer's radio, and the
+    // player talking on it, come first (the booth waits or stops for them). Off, or its AI away, the race is the same
+    const commentaryUrlPreset = /[?&]commentary=broadcast\b/.test(window.location.search) ? ("fullBroadcast" as const) : null;
+    const commentary = createCommentary({
+      container,
+      // `?commentary=broadcast`: the full broadcast preset for this session (demos, recordings), the player's otherwise
+      settings: () => (commentaryUrlPreset ? applyCommentaryPreset(settings.audio.commentary, commentaryUrlPreset) : settings.audio.commentary),
+      // on the pit wall when the AI driver has the car (engineer mode, the autopilot); else driving
+      role: () => (physics.aiAutopilot ? "engineer" : "driver"),
+      engineerAi: () => settings.audio.engineerAi,
+      masterVolume: () => (settings.audio.muted ? 0 : settings.audio.volume),
+    });
+    engineerVoice.arbiter = commentary.arbiter;
+    if (profiling) (window as unknown as { __lcCommentary?: unknown }).__lcCommentary = commentary.director;
+    let commentaryRace: unknown = null;
+    const commentaryNames = (): Record<string, { name?: string; team?: string }> => {
+      const out: Record<string, { name?: string; team?: string }> = {};
+      for (const d of (raceOverride as RaceOverride | null)?.drivers ?? []) out[d.code] = { name: d.name };
+      return out;
+    };
     // The radio on screen: every call captioned, and the box the radio key opens to ask (ai/engineer-radio.ts)
     const radioUi = typeof document !== "undefined" ? new EngineerRadioUi(container) : null;
     // The pit wall (ai/pit-wall): the engineer also answers with a panel on the HUD, written in OpenUI Lang as it
@@ -5624,6 +5712,16 @@ export class DriveSession {
     let pitWallWatchAt = 0;
     let pitWallAbort: AbortController | null = null;
     let pitWallShownAt = -Infinity;
+    /** The Paddock in the race (paddock/paddock-race-link.ts): its plan run lap by lap, its decisions at the pit wall */
+    const paddockLink = new PaddockRaceLink({
+      brief: () => (raceOverride as RaceOverride | null)?.paddock,
+      trackId,
+      trackName: () => getTrackInfo(trackId).name,
+      playWatch: () => playWatch,
+      setStrategy: (patch) => pitStop.setStrategy(patch),
+      say: (text) => engineer.answer(text, performance.now()),
+      ask: (q) => askPitWall(q),
+    });
     const pitWallOrder = (o: PitWallOrder): string | null => {
       if (disposed) return null;
       const now = performance.now();
@@ -5645,6 +5743,11 @@ export class DriveSession {
         engineer.answer(`Engine map ${map}.`, now);
         return `Engine map ${map}`;
       }
+      // The Paddock's decisions, taken at the pit wall and kept in the Paddock
+      if (o.type === "planStop" || o.type === "newWing" || o.type === "standDown") {
+        const compounds: readonly string[] = physics.telemetry.pit?.compounds ?? physics.tyreCompounds ?? ["soft", "medium", "hard"];
+        return paddockLink.order(o, physics.telemetry.race, physics.telemetry.pit, compounds, pitStop.enabled);
+      }
       const tuner = physics.getLiveTunerState?.() ?? physics.telemetry.liveTuner;
       if (!tuner || !Number.isFinite(o.pct)) return null;
       // never more than 3 % from where the driver had it
@@ -5653,6 +5756,8 @@ export class DriveSession {
       engineer.answer(`Brake balance ${pct}.`, now);
       return `Brake balance ${pct}%`;
     };
+    // `?profile`: the pit wall's orders given by a script, as its buttons give them (a stop called on the radio)
+    if (profiling) (window as unknown as { __lcPitWall?: unknown }).__lcPitWall = (o: PitWallOrder) => pitWallOrder(o);
     const askPitWall = (question: string) => {
       if (!pitWall || disposed || settings.audio.raceEngineer === "off") return;
       pitWallAbort?.abort();
@@ -5689,6 +5794,7 @@ export class DriveSession {
         waterMm: w.lineWaterMm,
         trackC: w.trackTempC,
         limitsAllowed: 4,
+        team: paddockLink.team(physics.telemetry.race, physics.telemetry.pit),
       });
     };
     // The briefing before the lights and the debrief after the flag (ai/pit-wall/broadcast.ts): full-screen
@@ -7530,7 +7636,10 @@ export class DriveSession {
       heldKeys.neutral = false;
       // The driver takes the car back from the autopilot with any device (the keys do it on key down): a pedal, the
       // stick, the touch steering pad or touch buttons. Not the wheel's rim, which its force feedback turns on its own.
-      if (driving && physics.aiAutopilot && !coolDown.active) {
+      // Engineer mode: from the lights the AI driver has the car, until the player takes it with the autopilot key
+      const engineerDrives = raceOverride?.paddock?.engineerMode === true && !engineerHandsOn && aiFieldOf(raceNow())?.phase === "racing";
+      if (engineerDrives && driving && !physics.aiAutopilot && !coolDown.active) physics.aiAutopilot = true;
+      if (driving && physics.aiAutopilot && !coolDown.active && !engineerDrives) {
         const pedal = Math.max(gamepadThrottle, gamepadBrake, touch?.throttle ?? 0, touch?.brake ?? 0);
         // The stick alone: a pad held at a slant would otherwise hand the car back as soon as the autopilot took it
         const stick = Math.abs(padStick ?? 0);
@@ -7658,6 +7767,8 @@ export class DriveSession {
           if (physics.telemetry.race?.phase === "racing") pitStop.noteCompound(physics.tireCompound);
           // The player's box: the one the field leaves the player (ai-pit.ts), or the middle one outside a race
           pitStop.boxIndex = pitBoxIndex(pitStop.lane, 0, physics.telemetry.race?.fieldSize ?? 1);
+          // The player's team's pit crew: the Paddock's in a career round (pit-crew.ts), else an average one
+          pitStop.crew = raceOverride?.paddock?.playerCrew ?? null;
           const dmg = physics.telemetry.race?.damage;
           const step = pitStop.update({
             dtS: dtSeconds,
@@ -7671,8 +7782,36 @@ export class DriveSession {
           if (step.speeding) {
             aiField?.penalisePlayer(5, "pit_speeding", tx("game.pit.speeding", { limit: pitStop.limitKmh }));
           }
-          if (step.serviced) servicePitStop(step.serviced.compound, step.serviced.repair);
+          if (step.serviced) {
+            servicePitStop(step.serviced.compound, step.serviced.repair);
+            // The stop goes into the Paddock's log: the garage shows how the crew did when it counted
+            const done = pitStop.service?.plan;
+            if (done) {
+              logRaceStop(raceOverride?.paddock?.careerId ?? null, {
+                at: Date.now(),
+                trackId,
+                lap: physics.telemetry.race?.standings?.find((r) => r.isPlayer)?.lap ?? 0,
+                stationaryS: done.releaseS,
+                error: done.error ? crewErrorText(done.error) : done.wing ? "New front wing" : null,
+                compound: step.serviced.compound,
+              });
+            }
+            // The field drove the car in on its autopilot: it drives it out again
+            aiField?.playerCrewDone?.();
+          }
+          if (step.crewError) {
+            const text = crewErrorText(step.crewError);
+            if (step.crewError.kind === "unsafe-release") aiField?.penalisePlayer(5, "unsafe_release", text);
+            else engineer.answer(step.crewError.kind === "sticky-nut" ? "Sorry, sticky wheel nut. We lost a bit there." : `${text}.`, performance.now());
+          }
+          // A stop called on the radio while the autopilot drives (engineer mode, or the autopilot key): the field takes
+          // the car down the lane to the box the way it takes its own (ai-pit.ts), and the crew above does the work
+          aiField?.setPlayerPitCall?.(
+            physics.aiAutopilot && pitStop.enabled && step.telemetry.strategy.boxRequested ? { compound: step.telemetry.strategy.nextCompound } : null
+          );
           physics.telemetry.pit = pitStop.enabled ? step.telemetry : undefined;
+          // The Paddock's plan, run: a lap's warning, then the call on the planned lap (the pit wall may move it)
+          paddockLink.frame(physics.telemetry.race, step.telemetry, pitStop.enabled);
           // At the flag: a required stop not made is time added (30 s each); open-wheel dry races also require two dry compounds
           const status = physics.telemetry.race;
           const missing = pitStop.stopsRequired - step.telemetry.stopsMade;
@@ -8110,9 +8249,88 @@ export class DriveSession {
           pitBoxShownIndex = pitStop.box.index;
           scene.add(pitBoxVisual.group);
           seatPitBox();
+          // The player's own garage behind the box: the Paddock's team garage in the venue's bay
+          if (pitStop.lane) {
+            raceGarage?.dispose();
+            raceGarage = null;
+            if (raceGarageBay !== null) showGarageBay(scene, raceGarageBay);
+            raceGarageBay = null;
+            const lane = pitStop.lane;
+            const b = pitStop.box;
+            const lp = lane.pointAt(b.laneM);
+            const side: 1 | -1 = (b.x - lp.x) * Math.cos(b.yawRad) - (b.z - lp.z) * Math.sin(b.yawRad) >= 0 ? 1 : -1;
+            let spacing = Infinity;
+            for (let i = 1; i < lane.boxes.length; i++) spacing = Math.min(spacing, Math.abs(lane.boxes[i].laneM - lane.boxes[i - 1].laneM));
+            const widthM = Math.min(8, Number.isFinite(spacing) ? spacing : 7);
+            const bayHidden = hideGarageBay(scene, b.index);
+            console.info(`[pit] team garage at box ${b.index}: ${bayHidden ? "built" : "no venue bay here"}`);
+            if (bayHidden) {
+              raceGarageBay = b.index;
+              const team = (raceOverride as RaceOverride | null)?.paddock?.team;
+              raceGarage = createRaceGarage(
+                { name: team?.name ?? "Overline", colour: playerTeamColour(), number: team?.number ?? "01", kit: chosenKit(playerTeamColour()) },
+                b,
+                side,
+                { frontM: GARAGE_BAY.frontM, depthM: GARAGE_BAY.depthM, widthM }
+              );
+              scene.add(raceGarage.group);
+            }
+          }
+        }
+        if (raceGarage) {
+          const st = t.race?.standings;
+          raceGarage.update(
+            dtSeconds,
+            camera,
+            st?.map((r) => ({ code: r.driverCode, colour: r.teamColorHex, gapS: Number.isFinite(r.gapToLeaderS) ? r.gapToLeaderS : null, player: r.isPlayer, inPit: !!r.pitState && r.pitState !== "racing" })),
+            t.race ? { lap: t.race.lap, laps: t.race.totalLaps ?? 0 } : undefined
+          );
         }
         // Wherever the player can stop: practice and an AI race (not online, where `enabled` is off)
         pitBoxVisual?.update(t.pit, pitStop.enabled, nowMs / 1000);
+        // The crews at work: the player's (its plan from the page's crew) and the field's (from the race's rows)
+        if (pitCrews && pitStop.lane) {
+          pitCrewEntries.length = 0;
+          const boxes = pitStop.lane.boxes;
+          const svc = pitStop.service;
+          const lane = pitStop.lane;
+          const garageOf = (b: PitBox): 1 | -1 => {
+            const lp = lane.pointAt(b.laneM);
+            return (b.x - lp.x) * Math.cos(b.yawRad) - (b.z - lp.z) * Math.sin(b.yawRad) >= 0 ? 1 : -1;
+          };
+          if (pitStop.box && t.pit?.state && t.pit.state !== "racing" && t.pit.state !== "called") {
+            pitCrewEntries.push({
+              key: "YOU",
+              box: pitStop.box,
+              state: t.pit.state,
+              plan: svc?.plan ?? null,
+              elapsedS: svc?.elapsedS ?? 0,
+              colour: playerTeamColour(),
+              kit: playerKit,
+              compound: t.pit.strategy.nextCompound,
+              garageSide: garageOf(pitStop.box),
+            });
+          }
+          for (const r of t.race?.standings ?? []) {
+            if (r.isPlayer || r.pitBoxIndex === undefined) continue;
+            const box = boxes[r.pitBoxIndex];
+            if (!box) continue;
+            pitCrewEntries.push({
+              key: r.driverCode,
+              box,
+              state: r.pitState,
+              plan: r.pitBox?.plan ?? null,
+              elapsedS: r.pitBox?.elapsedS ?? 0,
+              colour: /^#[0-9a-f]{6}$/i.test(r.teamColorHex) ? r.teamColorHex : crewColourFor(r.pitBoxIndex),
+              compound: r.pitBox?.compound,
+              garageSide: garageOf(box),
+            });
+          }
+          pitCrews.update(pitCrewEntries, dtSeconds);
+          // the stop heard: the guns, the jacks, the release, from the crew's plan (the player's own stop)
+          const mine = svc && t.pit?.state && t.pit.state !== "racing" && t.pit.state !== "called" ? svc : null;
+          pitSounds.update(mine?.plan ?? null, mine?.elapsedS ?? 0, settingsNow.audio.muted ? 0 : settingsNow.audio.volume);
+        }
         pitGuide.update({
           wanted: settingsNow.pitGuide && pitStop.enabled && appPhaseNow === "driving" && pitGuideWanted(t.pit),
           lane: pitStop.lane,
@@ -8801,7 +9019,7 @@ export class DriveSession {
       const inVr = renderer.xr.isPresenting;
       // In a headset always the driver's seat: a camera that moves the head for the player makes them sick
       const mode: CameraMode =
-        inVr ? "cockpit" : inMenu || podium.playing || preRaceShow.playing || startShot.active ? "chase" : (clipRun?.cameraMode ?? cameraOverride ?? settings.camera ?? DEFAULT_DRIVING_CAMERA);
+        inVr ? "cockpit" : inMenu || podium.playing || preRaceShow.playing || startShot.active || pitShotWanted() ? "chase" : (clipRun?.cameraMode ?? cameraOverride ?? settings.camera ?? DEFAULT_DRIVING_CAMERA);
       const view = CAMERA_MODES[mode];
       const lc26Cams = carRig.getCameraAnchors();
       const carFovDeg = lc26Cams ? lc26Cams.cockpit.fovDeg : FALLBACK_COCKPIT_FOV_DEG;
@@ -9164,7 +9382,7 @@ export class DriveSession {
         // Handed back: the drive's camera starts over where the player sits, as after the show
         if (startShotWas && !startFilmed) cameraRig.reset();
         startShotWas = startFilmed;
-        const showCamera = placeShowCamera() || startFilmed || podium.placeCamera(camera, podiumView) || placeShowroom();
+        const showCamera = placeShowCamera() || startFilmed || podium.placeCamera(camera, podiumView) || placeShowroom() || placePitCamera();
         // The camera effects at speed: the views on the car (and the chase cameras if asked), never in a headset, on three
         // screens or in the shows; all zero leaves every view and the post chain as they were
         const feelSettings = settingsNow.cameraFeel;
@@ -9339,6 +9557,17 @@ export class DriveSession {
         // The pit wall's memory of the run: lap and sector times, fuel per lap
         if (tel.runId !== lapLog.runIdSeen) pitWallWatch.reset();
         lapLog.update(tel);
+        // The booth: a new run starts its story over; the player talking on the radio holds it like the engineer does
+        if (tel.runId !== commentaryRace) {
+          commentaryRace = tel.runId;
+          commentary.reset();
+          paddockLink.reset();
+        }
+        if (radioUi?.isOpen) commentary.arbiter.begin("radio");
+        else commentary.arbiter.end("radio");
+        if (tel.race && raceNow().kind === "ai") {
+          commentary.update({ race: tel.race, nowMs, names: commentaryNames(), rain: getTrackEnv().weather.rainIntensity, trackName: getTrackInfo(trackId).name });
+        }
         if (settingsNow.audio.raceEngineer !== "off" && !tel.race?.multiplayer) {
           const race = tel.race;
           // The briefing: once a run, as the grid forms (after the career's own pre-race show, if it plays)
@@ -9370,6 +9599,7 @@ export class DriveSession {
           engineer.reset();
           engineerVoice.stop();
         }
+
         // The Overlord: a trial it set on this circuit begins with the race; a race's result is recorded once
         {
           const race = tel.race;
@@ -9556,6 +9786,7 @@ export class DriveSession {
         stormLightning?.lightsReset();
         const nightShare = nightShareOf(skyConditions.elevationDeg);
         venueNight?.setNight(nightShare);
+        setLandNight(nightShare);
         postFx.setNightShare(nightShare);
         // The weather's, the time's and the circuit's colour grade (a clear day at most circuits: today's look)
         if (gradeLut.update({ night: nightShare, elevationDeg: skyConditions.elevationDeg, cloud: wx.cloudCover, rain: wx.rainIntensity, trackId })) {
@@ -9997,6 +10228,18 @@ export class DriveSession {
           startupMonitor?.begin();
           // The sun's cached static shadows: this view (not triple screens) and the player's car, which casts only into
           // the cascades its shadow reaches (a trackside camera can see it far off)
+          // `?profile`: a free camera for the land's pictures (window.__lcFreeCam = { pos: [x,y,z], look: [x,y,z] })
+          if (profiling) {
+            // `rel`: both points from where the game's camera stood when it was set
+            const fc = (window as unknown as { __lcFreeCam?: { pos: number[]; look: number[]; rel?: boolean; base?: number[] } }).__lcFreeCam;
+            if (fc) {
+              if (fc.rel && !fc.base) fc.base = [camera.position.x, camera.position.y, camera.position.z];
+              const b = fc.rel && fc.base ? fc.base : [0, 0, 0];
+              camera.position.set(b[0] + fc.pos[0], b[1] + fc.pos[1], b[2] + fc.pos[2]);
+              camera.lookAt(b[0] + fc.look[0], b[1] + fc.look[1], b[2] + fc.look[2]);
+              camera.updateMatrixWorld();
+            }
+          }
           staticShadowFrame.armedFor = screensNow ? null : camera;
           staticShadowFrame.mover = carRig.root;
           trackState.render(renderer, drawDtS);
@@ -10292,6 +10535,7 @@ export class DriveSession {
       broadcastUi?.dispose();
       overlord.dispose();
       engineerVoice.stop();
+      commentary.dispose();
       window.removeEventListener("keyup", onKeyUp);
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
       containerRo?.disconnect();
@@ -10347,6 +10591,9 @@ export class DriveSession {
       windscreenWater.dispose();
       virtualMirror.dispose();
       pitBoxVisual?.dispose();
+      raceGarage?.dispose();
+      pitCrews?.dispose();
+      offKits();
       pitGuide.dispose();
       floorSparks.dispose();
       ultraParticles?.dispose();

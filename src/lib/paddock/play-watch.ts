@@ -92,6 +92,18 @@ export class PlayWatch {
     }
   }
 
+  /** A play stood down at the pit wall: watched no more (what the car already did stays on the record) */
+  standDown(ref: string): boolean {
+    const used = this.found.has(ref);
+    this.watching.delete(ref);
+    return used;
+  }
+
+  /** Whether the car has already done this play in the race */
+  hasUsed(ref: string): boolean {
+    return this.found.has(ref);
+  }
+
   get used(): PlayUse[] {
     return [...this.found].map(([ref, evidence]) => ({ ref, evidence }));
   }

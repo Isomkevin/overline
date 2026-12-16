@@ -272,7 +272,7 @@ export function onModsStoreHold(listener: () => void): () => void {
 export async function describePackage(
   source: PackageSource,
   known: ModKnownIds,
-): Promise<{ ok: true; id: string; name: string; version: string; hash: string; cars: number; circuits: number; liveries: number } | { ok: false; errors: string[] }> {
+): Promise<{ ok: true; id: string; name: string; version: string; hash: string; cars: number; circuits: number; liveries: number; kits: number } | { ok: false; errors: string[] }> {
   const root = packageRoot(source.paths);
   if (root === null) return { ok: false, errors: ["No mod.json at the top of the package (or in its one folder)"] };
   let raw: unknown;
@@ -292,7 +292,7 @@ export async function describePackage(
   const hashes: Record<string, string> = {};
   for (const f of files) hashes[f.path] = await sha256Hex(await source.read(f.from));
   const carSkins = (m.cars ?? []).reduce((n, c) => n + (c.skins?.length ?? 0), 0);
-  return { ok: true, id: m.id, name: m.name, version: m.version, hash: await packageHash(hashes), cars: m.cars?.length ?? 0, circuits: m.tracks?.length ?? 0, liveries: (m.skins?.length ?? 0) + carSkins };
+  return { ok: true, id: m.id, name: m.name, version: m.version, hash: await packageHash(hashes), cars: m.cars?.length ?? 0, circuits: m.tracks?.length ?? 0, liveries: (m.skins?.length ?? 0) + carSkins, kits: m.kits?.length ?? 0 };
 }
 
 export function installPackage(source: PackageSource, known: ModKnownIds, expected?: ExpectedPackage): Promise<InstallResult> {

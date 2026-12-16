@@ -74,6 +74,12 @@ export interface AiRace {
   penalisePlayer(seconds: number, reason: PenaltyReason, detail: string): void;
   /** The pit crew repaired the player's car (pit/pit-stop.ts) */
   repairPlayerDamage?(): void;
+  /** A stop called on the radio for the player's car on its autopilot: the field drives it down the lane (null: called off) */
+  setPlayerPitCall?(call: { compound: import("@/types/f1").TireCompound } | null): void;
+  /** The page's crew is done with the player's car the field drove in */
+  playerCrewDone?(): void;
+  /** Each car's pit crew by driver code, the player's as 'YOU' (pit/pit-crew.ts) */
+  setCarCrews?(crews: Readonly<Record<string, Partial<import("./pit/pit-crew").CrewAttributes>>> | null): void;
   /** Pit stops every car has to make this race (RaceSetup.pitStops); 0: none */
   pitStopsRequired: number;
   /** The race's rules close the overtaking aids inside a yellow zone (race-rules.ts) */

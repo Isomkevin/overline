@@ -132,6 +132,57 @@ For texture files:
 - The files must use the model's exact texture filenames from `public/cars/<car>/skins/<skin>/`.
 - Use `files` when overriding only a subset of textures (every listed file must exist in the folder; omitted slots keep the model's default textures), and `variant` to select a body variant on cars that support them (such as `"sebring"` on `chaparral-2d` and `chaparral-2d-67`).
 
+### Team kits (`kits`): skin packs for the crew and the garage
+
+A team kit dresses the player's team away from the car: the pit crew's suits and helmets, and the team's garage, both
+in the Paddock and behind the player's box in a race. A package can carry only kits (a "skin pack"), or kits beside
+circuits, cars and liveries. Kits are colours and words, never files or code.
+
+```json
+{
+  "format": 1,
+  "id": "maker.sunset-kits",
+  "name": "Sunset team kits",
+  "version": "1.0.0",
+  "credit": { "author": "Maker", "license": "CC-BY-4.0" },
+  "kits": [
+    {
+      "id": "sunset",
+      "name": "Sunset",
+      "primary": "#ff7a1a",
+      "secondary": "#1b1d22",
+      "tertiary": "#ffffff",
+      "helmet": "#ff7a1a",
+      "accent": "#ffb21a",
+      "blanket": "#cc4f0c",
+      "floor": "dark",
+      "wordmark": "SUNSET"
+    }
+  ]
+}
+```
+
+| Field | Required | What it colours |
+|---|---|---|
+| `id`, `name` | yes | The kit's id within the package (as a livery's) and its name in the picker (at most 40 characters) |
+| `primary` | yes | The suit's main colour; the garage's walls, side bands and cabinets |
+| `secondary` | no (`#16181d`) | The suit's side panels, belt and collar |
+| `tertiary` | no (`#f2f4f7`) | The suit's stripes and trim |
+| `helmet` | no (`primary`) | The crew's helmets |
+| `accent` | no (`primary`) | The garage's accent: the bay's band on the floor, the screens' highlights |
+| `blanket` | no (`primary`) | The tyre blankets |
+| `floor` | no (`light`) | The garage floor: `light` or `dark` epoxy |
+| `wordmark` | no (the team's name) | The word on the garage's back wall, at most 24 characters |
+
+Every colour is `"#rrggbb"`. A package lists up to 32 kits. Each is named `mod:<package>/<id>` in the game.
+
+In the game, the Paddock's **Team kit** card lists the game's own kits, every enabled package's, and the player's own.
+Switching a package off takes its kits with it, and a team wearing one goes back to its own colour. A kit made in that
+card can be exported as a package (a `.zip` holding its `mod.json`), or published to the marketplace for review as a
+listing of kind `kit`.
+
+Keep kits original: no real team's colours and name together, no sponsor's mark in a wordmark.
+
 ### Cars (`cars`)
 
 A mod car pairs a custom 3D body and audio bank with one of LibreCorsa's built-in vehicle physics models (`physics`): `lc26`, `lc25`, `f12026-car`, `amg-gt3`, `liana`, `mtr-496r`, `lc-lmdh`, `nissan-r33-jgtc`, `nissan-r32-jtcc`, `bmw-m1-procar`, `vw-scirocco-gtx`, `chaparral-2d`, `chaparral-2d-67`, or `porsche-934-rsr`. By default, it inherits that base model's handling, garage setup ranges, tyres, and AI.

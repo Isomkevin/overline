@@ -58,12 +58,17 @@ import type { PlayerSettings } from "@/lib/settings/player-settings";
 import type { PitTelemetry, RaceResultEntry, RaceStatus } from "@/types/f1";
 import type { CareerSummary } from "./career-screen-types";
 import { paddockBrief, recordPaddockRound, withPaddock } from "@/lib/paddock/paddock-race";
+import { PLAYER_KEY, paddockGridOf, recordTechRound } from "@/lib/paddock/tech/store";
+import { circuitFeatures } from "@/lib/paddock/tech/circuit-features";
+import { getActiveTrackData } from "@/lib/track-data";
+import type { RaceStandingEntry } from "@/types/f1";
 
 type DriveMode = "race" | "test";
 
 /** A round or test day asked for from another circuit: driven once that circuit (`trackId`) has loaded */
 let pendingCareer: { runId: string; mode: DriveMode; trackId: string } | null = null;
 /** A round waits for its circuit to load: the loading screen stays up for it (LibreCorsaSimulator) */
+
 export const careerStartPending = (): boolean => pendingCareer !== null;
 /** The career screen opens again on the title menu after a remount */
 let careerScreenResume = false;
@@ -177,9 +182,9 @@ export function useCareerDrive(d: CareerDriveDeps) {
   const runOf = (id: string): CareerRun | undefined => saveRef.current.runs.find((r) => r.id === id);
   const lapLength = (id: string) => getTrackInfo(id).lengthM;
 
-  /** Record the round being raced from the race's classification */
+  /** Record the round being raced from the race's classification (and its speed traps, from the standings) */
   const record = useCallback(
-    (results: readonly RaceResultEntry[]) => {
+    (results: readonly RaceResultEntry[], standings?: readonly RaceStandingEntry[]) => {
       const drive = careerDrive;
       if (!drive || drive.mode !== "race" || drive.recorded || !drive.plan) return;
       const run = runOf(drive.runId);
@@ -206,6 +211,23 @@ export function useCareerDrive(d: CareerDriveDeps) {
       // What the car did with the Paddock's plays goes to the Paddock with the result (its protests need a play used)
       const watched = (drive.paddockPlays ?? []).slice();
       if (watched.length) recordPaddockRound(run.id, plan.roundIndex, watched, d.session?.paddockPlaysUsed() ?? []);
+      // The technical world's weekend: every car's place, best lap and speed trap, rivals by id, the player as ME
+      const grid = paddockGridOf(run);
+      if (grid) {
+        const idOf = new Map(plan.drivers.map((x) => [rivalAsDriver(run.rivals.find((r) => r.id === x.id)!, d.settingsRef.current.profile.code).code, x.id]));
+        const trap = new Map((standings ?? []).map((r) => [r.driverCode, r.speedTrapKmh ?? null]));
+        let features;
+        try {
+          features = circuitFeatures(getActiveTrackData());
+        } catch {}
+        recordTechRound(grid, plan.roundIndex, {
+          circuit: getTrackInfo(plan.trackId).name,
+          features,
+          cars: results
+            .map((r) => ({ code: r.isPlayer ? PLAYER_KEY : (idOf.get(r.driverCode) ?? ""), position: r.position, bestLapMs: r.bestLapMs, trapKmh: trap.get(r.driverCode) ?? null, dnf: r.dnf || !!r.dq }))
+            .filter((r) => r.code),
+        });
+      }
       const season = next.season;
       const result = season?.rounds[plan.roundIndex];
       if (!season || !result) return;
@@ -277,7 +299,27 @@ export function useCareerDrive(d: CareerDriveDeps) {
       }
       session.preRaceShow.arm(plan && conditions ? showContextOf(run, plan, profile, conditions) : (test?.show ?? null), SHOW_CUE_MARKERS);
       // The Paddock's part in a round: its plan and plays for the briefing, the upgrades on the car against the field
-      const brief = plan ? paddockBrief(plan.trackId, run.id) : null;
+      const grid = paddockGridOf(run);
+      const brief = plan ? paddockBrief(plan.trackId, run.id, grid ?? undefined) : null;
+      // The rivals' cars by the codes they race under: each built to its constructor's spec
+      if (brief && plan) {
+        brief.specs = Object.fromEntries(
+          plan.drivers.flatMap((x) => {
+            const spec = brief.specsById[x.id];
+            const r = run.rivals.find((rv) => rv.id === x.id);
+            return spec && r ? [[rivalAsDriver(r, profile.code).code, spec]] : [];
+          })
+        );
+        // Their pit crews the same way (sim/pit/pit-crew.ts), the player's team's as 'YOU'
+        brief.crews = Object.fromEntries([
+          ...(brief.playerCrew ? [["YOU", brief.playerCrew] as const] : []),
+          ...plan.drivers.flatMap((x) => {
+            const crew = brief.crewsById?.[x.id];
+            const r = run.rivals.find((rv) => rv.id === x.id);
+            return crew && r ? [[rivalAsDriver(r, profile.code).code, crew] as const] : [];
+          }),
+        ]);
+      }
       careerDrive = { runId, mode, plan, ownCar, lapsLed: 0, lastLap: 0, recorded: false, test, paddockPlays: brief?.plays.map((p) => p.ref) };
       setDriving(true);
       setRoundRecorded(false);
@@ -457,7 +499,7 @@ export function useCareerDrive(d: CareerDriveDeps) {
     // A required stop not made is +30 s at the flag: recorded only once race control has added it
     const missed = pit ? pit.stopsRequired - pit.stopsMade : 0;
     if (missed > 0 && (me.penaltyS ?? 0) < 30 * missed) return;
-    record(race.results);
+    record(race.results, race.standings);
   }, [race, pit, raceIsAi, record]);
 
   /** The car and the race's terms back to the player's own */
@@ -479,7 +521,7 @@ export function useCareerDrive(d: CareerDriveDeps) {
   const backToCareer = useCallback(() => {
     const cur = careerDrive;
     if (cur?.mode === "race" && !cur.recorded && cur.plan) {
-      if (raceIsAi && race?.phase === "finished" && race.results?.some((r) => r.isPlayer)) record(race.results);
+      if (raceIsAi && race?.phase === "finished" && race.results?.some((r) => r.isPlayer)) record(race.results, race.standings);
       else {
         queuedUnfinished = { runId: cur.runId, plan: cur.plan };
         setUnfinished(queuedUnfinished);

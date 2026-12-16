@@ -8,6 +8,7 @@ import { anySignal, clean, streamAi, type PanelStream } from "@/lib/ai/pit-wall/
 import { paddockLibrary } from "./paddock-library";
 import { rulebook } from "./rulebook";
 import { STAFF, fmtK, type Hearing, type PaddockContext, type PaddockSave, type StaffId } from "./paddock-state";
+import type { TechSummary } from "./tech/summary";
 
 const PERSONA: Record<StaffId, string> = {
   td: `You are Ines Varga, Technical Director of the team. Dry, exact, engineer's humour. You turn the driver's weaknesses into development packages and you never promise more than the data supports ("≈", "should", "if the correlation holds").`,
@@ -22,6 +23,7 @@ const RULES = [
   "Offer decisions as buttons: development as Package with @Approve(title, area, costK) (costs between 150 and 700, never more than the budget), race plans as Plan with @AdoptPlan(title), grey-area plays as Play with @AdoptPlay(ref, title), protests with @Protest(rivalCode, ref).",
   "Cite a rule with Clause(ref) only; never paraphrase its numbers yourself. Use only refs listed in RULEBOOK.",
   "Offer 2 or 3 options in Choices. Add one follow-up button @ToAssistant(\"a question the team principal might ask you\").",
+  "When TECH is given: the Technical Director proposes Factory parts as Part(partId, gain, why, PCall(\"Commission\", @Commission(partId))), only ids from TECH.candidates, with the gain from their gainS ± sigmaS. The regulations specialist may propose a candidate whose status is \"grey\" (cite its clauseId and say it passes the test but not the intent), and may protest a rival's seen part with @ProtestPart(rivalId, partId) only for parts in TECH.rivals[].seen. The Stewards explain TECH rulings; they never change a verdict.",
 ];
 
 const EXAMPLE = `Example, the Technical Director:
@@ -41,7 +43,7 @@ const systemPrompt = () =>
     additionalRules: RULES,
   }));
 
-function brief(ctx: PaddockContext, save: PaddockSave, staff: StaffId, hearing?: Hearing | null): string {
+function brief(ctx: PaddockContext, save: PaddockSave, staff: StaffId, hearing?: Hearing | null, tech?: TechSummary): string {
   const pit = ctx.nextRound?.pitLane ?? true;
   const rules = rulebook()
     // A circuit with no pit lane: its pit clauses don't apply, and the model isn't offered them
@@ -59,17 +61,21 @@ function brief(ctx: PaddockContext, save: PaddockSave, staff: StaffId, hearing?:
   const facts = hearing
     ? `\n\nTHE HEARING (decided; explain it, don't change it): ${JSON.stringify({ title: hearing.title, broughtBy: hearing.by, against: hearing.against, clause: hearing.ref, verdict: hearing.verdict, fine: hearing.fineK ? fmtK(hearing.fineK) : "none", trustChange: hearing.repDelta })}`
     : "";
-  return `${PERSONA[staff]}\nYou are writing as STAFF "${staff}".\n\nPADDOCK: ${JSON.stringify({ ...ctx, team })}\n\nRULEBOOK: ${JSON.stringify(rules)}${facts}\n\nWrite your memo now.`;
+  const techFacts = tech ? `\n\nTECH (the Factory, the grid and the technical regulations; candidates are sorted by gain per euro): ${JSON.stringify({ ...tech, candidates: tech.candidates.slice(0, 8) })}` : "";
+  const { grid: _g, rivalNames: _n, ...plain } = ctx;
+  void _g;
+  void _n;
+  return `${PERSONA[staff]}\nYou are writing as STAFF "${staff}".\n\nPADDOCK: ${JSON.stringify({ ...plain, team })}\n\nRULEBOOK: ${JSON.stringify(rules)}${facts}${techFacts}\n\nWrite your memo now.`;
 }
 
-export async function drawMemo(staff: StaffId, ctx: PaddockContext, save: PaddockSave, cfg: EngineerAiConfig, out: PanelStream, signal: AbortSignal, hearing?: Hearing | null, ask?: string): Promise<void> {
+export async function drawMemo(staff: StaffId, ctx: PaddockContext, save: PaddockSave, cfg: EngineerAiConfig, out: PanelStream, signal: AbortSignal, hearing?: Hearing | null, ask?: string, tech?: TechSummary): Promise<void> {
   let aiError: string | undefined;
   if (localAiOn(cfg)) {
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), 40_000);
     try {
       let text = "";
-      const user = brief(ctx, save, staff, hearing) + (ask ? `\n\nThe team principal asks you: "${ask}". Answer with a new memo.` : "");
+      const user = brief(ctx, save, staff, hearing, tech) + (ask ? `\n\nThe team principal asks you: "${ask}". Answer with a new memo.` : "");
       const full = await streamAi(
         [
           { role: "system", content: systemPrompt() },
@@ -94,7 +100,7 @@ export async function drawMemo(staff: StaffId, ctx: PaddockContext, save: Paddoc
     }
   }
   if (signal.aborted) return;
-  out.onDone(gameMemo(staff, ctx, save, hearing), "game", aiError);
+  out.onDone(gameMemo(staff, ctx, save, hearing, tech), "game", aiError);
 }
 
 // ── The game's own memos ──
@@ -106,10 +112,10 @@ function memo(from: StaffId, subject: string, lines: string[], extra: string[] =
   return [`root = Memo(${q(from)}, ${q(subject)}, [${body.map((l) => l.split("=")[0].trim()).join(", ")}])`, ...body, ...extra].join("\n");
 }
 
-export function gameMemo(staff: StaffId, ctx: PaddockContext, save: PaddockSave, hearing?: Hearing | null): string {
-  if (staff === "td") return tdMemo(ctx, save);
+export function gameMemo(staff: StaffId, ctx: PaddockContext, save: PaddockSave, hearing?: Hearing | null, tech?: TechSummary): string {
+  if (staff === "td") return tech ? factoryMemo(ctx, save, tech) : tdMemo(ctx, save);
   if (staff === "strategist") return strategistMemo(ctx);
-  if (staff === "loophole") return loopholeMemo(ctx);
+  if (staff === "loophole") return tech ? technicalLoopholeMemo(ctx, tech) : loopholeMemo(ctx);
   return stewardsMemo(ctx, save, hearing);
 }
 
@@ -136,6 +142,51 @@ function tdMemo(ctx: PaddockContext, save: PaddockSave): string {
   ];
   const extra = list.map((k, i) => `k${i} = Package(${q(k.title)}, ${q(k.area)}, ${k.cost}, ${q(k.gain)}, ${q(k.detail)}, PCall("Approve", @Approve(${q(k.title)}, ${q(k.area)}, ${k.cost})))`);
   return memo("td", band ? `The ${band} corners are where the lap goes` : "Buy consistency first", lines, extra);
+}
+
+/** The Technical Director with the Factory open: the best parts per euro, by the simulation department's numbers */
+function factoryMemo(ctx: PaddockContext, save: PaddockSave, tech: TechSummary): string {
+  const legal = tech.candidates.filter((c) => c.status === "legal" && c.gainS > 0).slice(0, 3);
+  const grey = tech.candidates.find((c) => c.status === "grey" && c.gainS > 0);
+  const list = [...legal.slice(0, grey ? 2 : 3), ...(grey ? [grey] : [])];
+  const where = ctx.nextRound ? `at ${ctx.nextRound.circuit}` : "on a typical circuit";
+  const lines = [
+    `p = Para(${q(
+      list.length
+        ? `The simulation department has run the catalogue against the car as it is. Here is what buys the most lap time per euro ${where}. The numbers are the model's, not the track's: if the correlation holds, this is what we get.${tech.projects.length ? ` In the factory already: ${tech.projects.map((x) => `${x.name} (${x.weeksLeft} weekend${x.weeksLeft === 1 ? "" : "s"})`).join(", ")}.` : ""}`
+        : "Everything worth building is built, on the shelf or in the factory. Fit what is on the shelf, or put the money into people."
+    )})`,
+    `f = Figures([Fig("Budget", ${q(fmtK(save.budgetK))}), Fig("Regulations", ${q(tech.regulations)}), Fig("On the car", ${q(String(tech.onCar.length))}), Fig("Simulation dept", ${q(`Level ${tech.staff.simulation}`)})])`,
+    list.length ? `ch = Choices([${list.map((_, i) => `k${i}`).join(", ")}])` : "",
+    `cs = Calls([PCall("Is the model right?", @ToAssistant("How much should I trust the simulation department?"), "info")])`,
+  ];
+  const extra = list.map(
+    (c, i) =>
+      `k${i} = Part(${q(c.partId)}, ${q(`≈${c.gainS.toFixed(2)} s ± ${c.sigmaS.toFixed(2)} a lap ${where}`)}, ${q(c.status === "grey" ? `${c.summary}. Odile says it passes ${c.clauseId}'s test.` : c.summary)}, PCall("Commission", @Commission(${q(c.partId)}), ${q(c.status === "grey" ? "warn" : "good")}))`
+  );
+  return memo("td", list.length ? `Where the money buys lap time ${where}` : "The factory is full", lines, extra);
+}
+
+/** The regulations specialist with the technical rulebook: a concept in a grey area, and what the rivals are hiding */
+function technicalLoopholeMemo(ctx: PaddockContext, tech: TechSummary): string {
+  const grey = tech.candidates.filter((c) => c.status === "grey").slice(0, 2);
+  const suspect = tech.rivals.find((r) => r.seen.some((s) => s.concept)) ?? tech.rivals.find((r) => r.trapJumpKmh > 1.5);
+  const seenConcept = suspect?.seen.find((s) => s.concept);
+  const lines = [
+    `p = Para(${q(
+      grey.length
+        ? `Regulations ${tech.regulations}. Every clause has a test, and every test measures less than the clause means. ${grey.length === 1 ? "One design" : "Two designs"} pass the published test and break the intent. Legal until the Stewards say otherwise; if a rival protests, the hearing weighs the clause's wording, the evidence and the panel's strictness (${Math.round(tech.stewardsStrictness * 100)}% today).`
+        : `Regulations ${tech.regulations}. The Federation has closed the gaps I knew: ${tech.directives.map((d) => d.title).join("; ") || "none yet, but the catalogue has nothing left that passes"}.`
+    )})`,
+    grey.length ? `ch = Choices([${grey.map((_, i) => `g${i}`).join(", ")}])` : "",
+    suspect
+      ? `pr = Para(${q(`${suspect.name} (${suspect.personality}): ${seenConcept ? `the pit-lane cameras show ${/^[aeiou]/i.test(seenConcept.name) ? "an" : "a"} ${seenConcept.name.toLowerCase()}.` : `their speed trap is up ${suspect.trapJumpKmh} km/h on their own average.`} ${seenConcept ? "We can make them explain it to the Stewards: a 25k deposit, lost if they find nothing." : "Nothing a camera can see yet. I would wait for more evidence."}`)})`
+      : "",
+    suspect && seenConcept ? `cs = Calls([PCall(${q(`Protest ${suspect.name}`)}, @ProtestPart(${q(suspect.id)}, ${q(seenConcept.partId)}), "warn"), PCall("Is this ethical?", @ToAssistant("Is any of this against the spirit of the rules?"), "info")])` : `cs = Calls([PCall("Is this ethical?", @ToAssistant("Is any of this against the spirit of the rules?"), "info")])`,
+  ];
+  const extra = grey.map((c, i) => `g${i} = Part(${q(c.partId)}, ${q(`≈${c.gainS.toFixed(2)} s ± ${c.sigmaS.toFixed(2)} a lap`)}, ${q(c.trick ?? c.summary)}, PCall("Commission", @Commission(${q(c.partId)}), "warn"))`);
+  void ctx;
+  return memo("loophole", grey.length ? "What the tests can't see" : "The gaps are closing", lines, extra);
 }
 
 function strategistMemo(ctx: PaddockContext): string {

@@ -5,6 +5,7 @@ import type { ModOrigin } from "@/lib/track-registry";
 import { VEHICLE_MODEL_IDS, type F1AtlasCarId, type LiveryConfig, type VehicleModelId } from "@/types/f1";
 import { modContentId, modDirUrl, modFileUrl, modSkinDir, type ModCar, type ModCarSkin, type ModCredit, type ModKnownIds, type ModManifest, type ModSkin } from "./mod-manifest";
 import { modSimProfile, type ModPhysicsResult } from "./mod-physics";
+import { registerPackageKits } from "./team-kit";
 import type { CarSimProfile } from "@/lib/sim/f12026-car/F12026CarSim";
 
 /**
@@ -153,4 +154,9 @@ export function registerModContent(
   }
   registerModF1Liveries(f1Liveries);
   registerModCars(cars, skins);
+  registerPackageKits(
+    packages.flatMap(({ manifest }) =>
+      (manifest.kits ?? []).map((k) => ({ ...k, id: modContentId(manifest.id, k.id), author: manifest.credit.author, source: "package" as const, packageId: manifest.id }))
+    )
+  );
 }

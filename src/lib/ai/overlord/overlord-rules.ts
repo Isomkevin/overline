@@ -14,6 +14,7 @@
  * Every choice is a setting a player could make themselves, inside fixed limits; nothing here touches a race in
  * progress.
  */
+import { MIN_FLOW_SCORE } from "@/lib/trackgen/flow";
 import { AI_DRIVERS, AI_RESERVE_DRIVERS, type AiDriverDef } from "@/lib/sim/ai-drivers";
 import type { TimeOfDayId, WeatherPresetId } from "@/lib/sim/weather";
 import type { TrackSpec } from "@/lib/trackgen/spec";
@@ -90,7 +91,8 @@ const CHARACTER_BY_BAND: Record<CornerBand, TrackSpec["character"]> = { slow: "t
 
 /** The spec of a circuit made for a weakness: the generator's character and corner count that breed that corner */
 export function madeSpecFor(weakness: Weakness, seed: string): Omit<TrackSpec, "name"> {
-  const base = { seed, widthM: 12, elevationM: 14, direction: "clockwise" as const };
+  // a circuit made from now on must also race well (trackgen/flow.ts); its spec keeps the gate, so it rebuilds the same
+  const base = { seed, widthM: 12, elevationM: 14, direction: "clockwise" as const, minFlow: MIN_FLOW_SCORE };
   if (weakness.kind === "corners") {
     const band = weakness.band;
     return {

@@ -1,0 +1,504 @@
+/**
+ * A team's garage, inside: the room the Paddock's garage is (and the bay behind a pit box seen close). Built in code,
+ * licence-clean, lit like a modern Formula garage:
+ *
+ * - an epoxy floor with a soft sheen, the car's bay painted on it, the team's mark and the yellow lines of the working
+ *   area; white soffits overhead with long light panels set in them (real area lights, so the floor and the car's
+ *   paint catch them);
+ * - the back wall in the team's colour under a dark band, the car's number large on it, a big timing screen;
+ * - down one side the engineers' run of cabinets (drawers and handles, a worktop), monitor arms with live-looking
+ *   telemetry, a laptop, a stool; down the other, tyres in their blankets on racks and a tool trolley;
+ * - the car's stand position, where the caller puts the car (on stands, a front wheel off), and the people.
+ *
+ * The room is 12 m wide, 15 m deep and 5.2 m high; +Z toward the open door (the pit lane), the car's nose toward it.
+ */
+import { lightness, type KitColours } from "@/lib/mods/team-kit";
+import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
+import { Reflector } from "three/examples/jsm/objects/Reflector.js";
+
+export interface TeamGarageOptions {
+  /** The team's colour (#rrggbb) and the car's number */
+  colour: string;
+  number: string;
+  /** The team's name for its wordmark */
+  name?: string;
+  /** A team kit (team-kit.ts): its walls, accent, blankets, floor and wordmark in place of the colour's own */
+  kit?: KitColours;
+  /** Real area lights from the light panels (WebGL; a weak device draws them as emissive panels only) */
+  areaLights?: boolean;
+  /** The epoxy floor's reflection of the room, the car and the people (a second render of the scene, at half size) */
+  reflections?: boolean;
+  /** The room's size (m): the Paddock's own garage is 12 × 15; a race's bay in the pit lane is narrower */
+  width?: number;
+  depth?: number;
+  /** For the race's scene: no lights of its own (the room's surfaces glow a little instead), no shadow casters on the
+   * small parts, so it costs the circuit almost nothing */
+  lite?: boolean;
+  /** The car's stands (off in a race, when the car is out on track) */
+  stands?: boolean;
+}
+
+export interface TeamGarage {
+  readonly group: THREE.Group;
+  /** Where the car stands (its rig origin, on the ground) and its heading */
+  readonly carSpot: THREE.Vector3;
+  /** Spots for people by name, each with a facing */
+  readonly spots: Record<string, { p: THREE.Vector3; yaw: number }>;
+  /** The screens' canvases, to draw live data on (call `needsUpdate` on the texture after): the big screen on the back
+   * wall first, then the engineers' monitors along the left run, in order from the back */
+  readonly screens: THREE.CanvasTexture[];
+  /** Advance the screens (their traces scroll) */
+  update(timeS: number): void;
+  dispose(): void;
+}
+
+export const GARAGE_W = 12;
+export const GARAGE_D = 15;
+export const GARAGE_H = 5.2;
+
+function canvasTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  draw(c.getContext("2d")!);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** The floor: light grey epoxy, a faint mottle, the bay's lines, the team's mark, the work area's yellow lines */
+function floorTexture(team: string, number: string, floor: "light" | "dark" = "light"): THREE.CanvasTexture {
+  return canvasTexture(2048, 2560, (g) => {
+    const W = 2048, H = 2560;
+    const px = W / GARAGE_W;
+    g.fillStyle = floor === "dark" ? "#3a3d43" : "#a9adb3";
+    g.fillRect(0, 0, W, H);
+    // the mottle of a poured floor
+    for (let i = 0; i < 9000; i++) {
+      const x = Math.random() * W, y = Math.random() * H, r = 2 + Math.random() * 14;
+      g.fillStyle = `rgba(${Math.random() < 0.5 ? "255,255,255" : "120,124,130"},${0.025 + Math.random() * 0.03})`;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    // the car's bay: two white lines either side, a team-colour band across the front
+    g.strokeStyle = "rgba(245,246,248,0.95)";
+    g.lineWidth = 0.08 * px;
+    const bayX0 = W / 2 - 1.55 * px, bayX1 = W / 2 + 1.55 * px;
+    g.beginPath();
+    g.moveTo(bayX0, 2.2 * px);
+    g.lineTo(bayX0, H - 2.4 * px);
+    g.moveTo(bayX1, 2.2 * px);
+    g.lineTo(bayX1, H - 2.4 * px);
+    g.stroke();
+    g.fillStyle = team;
+    g.fillRect(bayX0, H - 2.4 * px, bayX1 - bayX0, 0.22 * px);
+    // the work area's yellow lines down both sides
+    g.strokeStyle = "#f2c318";
+    g.lineWidth = 0.1 * px;
+    g.setLineDash([0.6 * px, 0.35 * px]);
+    g.beginPath();
+    g.moveTo(2.3 * px, 1 * px);
+    g.lineTo(2.3 * px, H - 1 * px);
+    g.moveTo(W - 2.3 * px, 1 * px);
+    g.lineTo(W - 2.3 * px, H - 1 * px);
+    g.stroke();
+    g.setLineDash([]);
+    // the number in the bay, in front of the car
+    g.save();
+    g.translate(W / 2, H - 1.4 * px);
+    g.fillStyle = "#f2c318";
+    g.font = `italic 900 ${0.9 * px}px Inter, Arial, sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(number, 0, 0);
+    g.restore();
+  });
+}
+
+/** The back wall: the team's colour under a dark band, the number and the wordmark */
+function wallTexture(team: string, number: string, name: string): THREE.CanvasTexture {
+  return canvasTexture(2048, 900, (g) => {
+    const W = 2048, H = 900;
+    g.fillStyle = "#26292f";
+    g.fillRect(0, 0, W, H);
+    const grad = g.createLinearGradient(0, H * 0.42, 0, H);
+    grad.addColorStop(0, team);
+    grad.addColorStop(1, shade(team, 0.72));
+    g.fillStyle = grad;
+    g.fillRect(0, H * 0.42, W, H * 0.58);
+    // a thin bright line at the band's top
+    g.fillStyle = "rgba(255,255,255,0.85)";
+    g.fillRect(0, H * 0.42 - 4, W, 4);
+    // the number and the name: white on a dark or bright colour, ink on a pale one (a white kit's wall)
+    g.fillStyle = lightness(team) > 0.55 ? "rgba(18,21,27,0.9)" : "rgba(255,255,255,0.92)";
+    g.font = `italic 900 ${H * 0.34}px Inter, Arial, sans-serif`;
+    g.textAlign = "right";
+    g.textBaseline = "alphabetic";
+    g.fillText(number, W * 0.96, H * 0.93);
+    g.font = `italic 800 ${H * 0.11}px Inter, Arial, sans-serif`;
+    g.textAlign = "left";
+    g.fillText(name.toUpperCase(), W * 0.05, H * 0.6);
+    // panel seams
+    g.strokeStyle = "rgba(0,0,0,0.25)";
+    g.lineWidth = 2;
+    for (let x = 0; x < W; x += W / 8) {
+      g.beginPath();
+      g.moveTo(x, H * 0.42);
+      g.lineTo(x, H);
+      g.stroke();
+    }
+  });
+}
+
+function shade(hex: string, k: number): string {
+  const c = new THREE.Color(hex).multiplyScalar(k);
+  return `#${c.getHexString()}`;
+}
+
+/** A telemetry screen: speed and throttle traces, a track map, a timing column, in the team's colour */
+function screenTexture(team: string, seed: number, kind: "telemetry" | "timing" | "map"): THREE.CanvasTexture {
+  return canvasTexture(512, 320, (g) => {
+    let s = seed;
+    const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+    g.fillStyle = "#0b0e14";
+    g.fillRect(0, 0, 512, 320);
+    g.fillStyle = team;
+    g.fillRect(0, 0, 512, 18);
+    g.fillStyle = "#e6e9ef";
+    g.font = "bold 12px Inter, Arial, sans-serif";
+    g.fillText(kind === "timing" ? "TIMING" : kind === "map" ? "TRACK" : "TELEMETRY · LAP 14", 8, 13);
+    if (kind === "telemetry") {
+      const traces = ["#29d8ff", "#7cff6b", "#ff5a5a"];
+      traces.forEach((col, k) => {
+        g.strokeStyle = col;
+        g.lineWidth = 2;
+        g.beginPath();
+        let y = 80 + k * 80;
+        for (let x = 8; x < 504; x += 4) {
+          y += (rnd() - 0.5) * 14 + Math.sin(x / 40 + k) * 3;
+          y = Math.max(28 + k * 90, Math.min(100 + k * 90, y));
+          if (x === 8) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        }
+        g.stroke();
+      });
+    } else if (kind === "map") {
+      g.strokeStyle = "#e6e9ef";
+      g.lineWidth = 5;
+      g.beginPath();
+      for (let a = 0; a <= Math.PI * 2 + 0.01; a += 0.05) {
+        const r = 100 + Math.sin(a * 3) * 28 + Math.cos(a * 5) * 12;
+        const x = 256 + Math.cos(a) * r * 1.4, y = 170 + Math.sin(a) * r * 0.75;
+        if (a === 0) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+      g.stroke();
+      g.fillStyle = team;
+      g.beginPath();
+      g.arc(256 + 160, 170, 9, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      for (let r = 0; r < 12; r++) {
+        g.fillStyle = r === 3 ? team : r % 2 ? "#141924" : "#10141d";
+        g.fillRect(6, 26 + r * 24, 500, 22);
+        g.fillStyle = "#e6e9ef";
+        g.font = "bold 13px Inter, Arial, sans-serif";
+        g.fillText(`${r + 1}`, 14, 42 + r * 24);
+        g.fillText(["KIG", "MUS", "NYA", "YOU", "RUB", "HUY", "BOL", "WAS", "COM", "PUM", "MAK", "HAW"][r], 44, 42 + r * 24);
+        g.fillText(`1:${(23 + rnd() * 2).toFixed(3)}`, 380, 42 + r * 24);
+      }
+    }
+  });
+}
+
+/**
+ * The floor's reflection, laid over the lit floor: the mirrored view blurred (a sealed epoxy floor is glossy, not a
+ * mirror), strongest at a grazing view (Fresnel), never more than a sheen over the floor's own colour
+ */
+const FLOOR_REFLECTION = {
+  name: "GarageFloorReflection",
+  uniforms: {
+    color: { value: null },
+    tDiffuse: { value: null },
+    textureMatrix: { value: null },
+    strength: { value: 0.32 },
+    blur: { value: 1 / 420 },
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv;
+    varying vec3 vWorld;
+    #include <common>
+    #include <logdepthbuf_pars_vertex>
+    void main() {
+      vUv = textureMatrix * vec4(position, 1.0);
+      vec4 w = modelMatrix * vec4(position, 1.0);
+      vWorld = w.xyz;
+      gl_Position = projectionMatrix * viewMatrix * w;
+      #include <logdepthbuf_vertex>
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float strength;
+    uniform float blur;
+    varying vec4 vUv;
+    varying vec3 vWorld;
+    #include <logdepthbuf_pars_fragment>
+    void main() {
+      #include <logdepthbuf_fragment>
+      vec2 uv = vUv.xy / vUv.w;
+      vec3 acc = vec3(0.0);
+      float tot = 0.0;
+      for (int i = -2; i <= 2; i++) {
+        for (int j = -2; j <= 2; j++) {
+          float w = 1.0 / (1.0 + float(i * i + j * j));
+          acc += texture2D(tDiffuse, uv + vec2(float(i), float(j)) * blur).rgb * w;
+          tot += w;
+        }
+      }
+      vec3 refl = acc / tot;
+      vec3 V = normalize(cameraPosition - vWorld);
+      float fres = 0.04 + 0.96 * pow(1.0 - max(V.y, 0.0), 5.0);
+      float a = clamp(strength * (0.3 + 1.7 * fres), 0.0, 0.8);
+      gl_FragColor = vec4(refl, a);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+};
+
+export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
+  const group = new THREE.Group();
+  group.name = "team-garage";
+  const disposables: { dispose(): void }[] = [];
+  const keep = <T extends { dispose(): void }>(x: T) => (disposables.push(x), x);
+  const W = o.width ?? GARAGE_W, D = o.depth ?? GARAGE_D, H = GARAGE_H;
+  const lite = o.lite === true;
+  const team = o.kit?.primary ?? o.colour;
+  const accent = o.kit?.accent ?? team;
+  const teamC = new THREE.Color(team);
+
+  const mat = {
+    floor: keep(new THREE.MeshStandardMaterial({ map: keep(floorTexture(accent, o.number, o.kit?.floor)), roughness: 0.28, metalness: 0.0 })),
+    wall: keep(new THREE.MeshStandardMaterial({ map: keep(wallTexture(team, o.number, o.kit?.wordmark || o.name || "Overline")), roughness: 0.55 })),
+    white: keep(new THREE.MeshStandardMaterial({ color: 0xeceef1, roughness: 0.45 })),
+    grey: keep(new THREE.MeshStandardMaterial({ color: 0x3a3e46, roughness: 0.6 })),
+    dark: keep(new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.5 })),
+    team: keep(new THREE.MeshStandardMaterial({ color: teamC, roughness: 0.35, metalness: 0.05 })),
+    teamGloss: keep(new THREE.MeshStandardMaterial({ color: teamC, roughness: 0.18, metalness: 0.1 })),
+    steel: keep(new THREE.MeshStandardMaterial({ color: 0xb8bec7, roughness: 0.25, metalness: 0.9 })),
+    handle: keep(new THREE.MeshStandardMaterial({ color: 0xd9dde3, roughness: 0.2, metalness: 1 })),
+    rubber: keep(new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.85 })),
+    light: keep(new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })),
+    worktop: keep(new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.3, metalness: 0.4 })),
+  };
+  if (lite) {
+    // no lights of its own: the room lit from within by its own surfaces, as its light panels would
+    for (const m of [mat.floor, mat.wall, mat.white, mat.grey, mat.team, mat.teamGloss, mat.worktop]) {
+      m.emissive.copy(m.color).multiplyScalar(0.28);
+      if (m.map) m.emissiveMap = m.map;
+    }
+  }
+  const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, r = 0, ry = 0) => {
+    const g = keep(r > 0 ? new RoundedBoxGeometry(w, h, d, 3, r) : new THREE.BoxGeometry(w, h, d));
+    const mesh = new THREE.Mesh(g, m);
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = ry;
+    mesh.castShadow = !lite;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+
+  // ── The room ──
+  const floor = new THREE.Mesh(keep(new THREE.PlaneGeometry(W, D)), mat.floor);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, 0, 0);
+  floor.receiveShadow = true;
+  group.add(floor);
+  if (o.reflections && !lite) {
+    const refl = new Reflector(keep(new THREE.PlaneGeometry(W, D)), {
+      textureWidth: 1024,
+      textureHeight: 1024,
+      clipBias: 0.003,
+      multisample: 0,
+      shader: FLOOR_REFLECTION,
+    });
+    refl.rotation.x = -Math.PI / 2;
+    refl.position.y = 0.002;
+    const rm = refl.material as THREE.ShaderMaterial;
+    rm.transparent = true;
+    rm.depthWrite = false;
+    group.add(refl);
+    disposables.push({ dispose: () => refl.dispose() });
+  }
+  // back wall (-Z), side walls, ceiling
+  const back = new THREE.Mesh(keep(new THREE.PlaneGeometry(W, H)), mat.wall);
+  back.position.set(0, H / 2, -D / 2);
+  back.receiveShadow = true;
+  group.add(back);
+  for (const sx of [-1, 1]) {
+    const side = new THREE.Mesh(keep(new THREE.PlaneGeometry(D, H)), mat.grey);
+    side.position.set((sx * W) / 2, H / 2, 0);
+    side.rotation.y = -sx * (Math.PI / 2);
+    side.receiveShadow = true;
+    group.add(side);
+    // a team-colour band along the side wall, under a white rail
+    box(0.04, 1.1, D - 0.4, mat.team, sx * (W / 2 - 0.03), 1.55, 0);
+    box(0.06, 0.05, D - 0.4, mat.white, sx * (W / 2 - 0.04), 2.13, 0);
+  }
+  const ceil = new THREE.Mesh(keep(new THREE.PlaneGeometry(W, D)), mat.dark);
+  ceil.rotation.x = Math.PI / 2;
+  ceil.position.set(0, H, 0);
+  group.add(ceil);
+  // the soffits: white curved-edge boxes down the room, light panels set in their undersides
+  const lights: THREE.Vector3[] = [];
+  for (const sx of [-1, 1]) {
+    const sxW = W * 0.25;
+    box(W * 0.267, 0.5, D - 1, mat.white, sx * sxW, H - 0.6, 0, 0.18);
+    const panels = Math.max(2, Math.round((D - 1.6) / 3.4));
+    for (let k = 0; k < panels; k++) {
+      const z = -D / 2 + 2.2 + k * ((D - 4.4) / Math.max(1, panels - 1));
+      const lp = new THREE.Mesh(keep(new THREE.PlaneGeometry(W * 0.2, 1.1)), mat.light);
+      lp.rotation.x = Math.PI / 2;
+      lp.position.set(sx * sxW, H - 0.86, z);
+      group.add(lp);
+      lights.push(lp.position.clone());
+    }
+  }
+  // the centre spine over the car: a white beam, a strip light
+  box(1.0, 0.35, D - 2, mat.white, 0, H - 0.4, -0.5, 0.12);
+  const strip = new THREE.Mesh(keep(new THREE.PlaneGeometry(0.3, D - 3)), mat.light);
+  strip.rotation.x = Math.PI / 2;
+  strip.position.set(0, H - 0.58, -0.5);
+  group.add(strip);
+
+  if (o.areaLights !== false && !lite) {
+    RectAreaLightUniformsLib.init();
+    for (const p of lights) {
+      const l = new THREE.RectAreaLight(0xfff6ec, 2.6, 2.4, 1.1);
+      l.position.copy(p).add(new THREE.Vector3(0, -0.02, 0));
+      l.lookAt(p.x, 0, p.z);
+      group.add(l);
+    }
+  }
+  // soft fill and a shadow-casting key from above the car (the Paddock's own room only)
+  if (!lite) group.add(new THREE.HemisphereLight(0xf4f6ff, 0x5a5c60, 0.3));
+  const key = new THREE.SpotLight(0xffffff, 22, 18, Math.PI / 3.2, 0.7, 1.6);
+  key.position.set(0.5, H - 0.7, 1.2);
+  key.target.position.set(0, 0, -0.5);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.bias = -0.0004;
+  key.shadow.radius = 4;
+  if (!lite) group.add(key, key.target);
+
+  // ── The engineers' run of cabinets down the left side ──
+  const leftX = -W / 2 + 0.45;
+  const runZ0 = -D / 2 + 1.2, runZ1 = Math.min(3.2, D / 2 - 3.2);
+  for (let z = runZ0; z < runZ1 - 0.5; z += 1.0) {
+    box(0.85, 0.92, 0.96, mat.team, leftX + 0.05, 0.46 + 0.04, z + 0.5, 0.02);
+    // drawers: lines and long handles
+    for (let k = 0; k < 4; k++) {
+      box(0.02, 0.012, 0.86, mat.dark, leftX + 0.48, 0.2 + k * 0.21, z + 0.5);
+      box(0.03, 0.025, 0.5, mat.handle, leftX + 0.5, 0.27 + k * 0.21, z + 0.5);
+    }
+  }
+  box(0.95, 0.05, runZ1 - runZ0, mat.worktop, leftX + 0.05, 0.96, (runZ0 + runZ1) / 2);
+  // the white surround behind the run, its light box, the monitor arms
+  box(0.25, 2.3, runZ1 - runZ0 + 0.4, mat.white, -W / 2 + 0.13, 2.2, (runZ0 + runZ1) / 2, 0.05);
+  const screens: THREE.CanvasTexture[] = [];
+  const kinds: ("telemetry" | "timing" | "map")[] = ["timing", "telemetry", "telemetry", "map", "telemetry", "timing"];
+  const fits = Math.max(2, Math.floor((runZ1 - runZ0 - 0.2) / 1.05));
+  kinds.slice(0, fits).forEach((kind, i) => {
+    const z = runZ0 + 0.6 + i * 1.05;
+    const tex = keep(screenTexture(accent, 11 + i * 7, kind));
+    screens.push(tex);
+    const frame = box(0.05, 0.56, 0.9, mat.dark, leftX + 0.02, 1.62 + (i % 2) * 0.62, z, 0.01);
+    const sm = keep(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    const scr = new THREE.Mesh(keep(new THREE.PlaneGeometry(0.84, 0.5)), sm);
+    scr.position.set(leftX + 0.05, frame.position.y, z);
+    scr.rotation.y = Math.PI / 2;
+    group.add(scr);
+  });
+  // a laptop and a stool at the run
+  box(0.3, 0.015, 0.38, mat.steel, leftX + 0.25, 1.0, -1.0);
+  const lid = box(0.015, 0.25, 0.38, mat.dark, leftX + 0.11, 1.12, -1.0);
+  lid.rotation.z = -0.25;
+  box(0.36, 0.05, 0.36, mat.dark, leftX + 1.1, 0.68, -0.4, 0.02);
+  box(0.05, 0.66, 0.05, mat.steel, leftX + 1.1, 0.33, -0.4);
+
+  // ── Tyres in blankets on racks down the right side; the tool trolley ──
+  // a tyre: black sidewalls and rim showing, the blanket round its tread in the team's colour, its zip a dark line
+  const tyreGeo = keep(new THREE.CylinderGeometry(0.36, 0.36, 0.36, 32, 1, true));
+  const sideGeo = keep(new THREE.RingGeometry(0.2, 0.355, 32));
+  const rimGeo = keep(new THREE.CircleGeometry(0.2, 24));
+  const bandGeo = keep(new THREE.CylinderGeometry(0.368, 0.368, 0.2, 32, 1, true));
+  const blanket = keep(new THREE.MeshStandardMaterial({ color: o.kit ? new THREE.Color(o.kit.blanket) : new THREE.Color(team).multiplyScalar(0.8), roughness: 0.92, side: THREE.DoubleSide }));
+  const rightX = W / 2 - 0.6;
+  for (let r = 0; r < 3; r++) {
+    for (let k = 0; k < 4; k++) {
+      const g = new THREE.Group();
+      g.position.set(rightX, 0.2 + k * 0.385, -D / 2 + 1.4 + r * 0.9);
+      const t = new THREE.Mesh(tyreGeo, mat.rubber);
+      t.castShadow = t.receiveShadow = true;
+      const band = new THREE.Mesh(bandGeo, blanket);
+      g.add(t, band);
+      for (const sy of [-1, 1]) {
+        const sw = new THREE.Mesh(sideGeo, mat.rubber);
+        sw.rotation.x = -sy * (Math.PI / 2);
+        sw.position.y = sy * 0.181;
+        const rim = new THREE.Mesh(rimGeo, mat.dark);
+        rim.rotation.x = -sy * (Math.PI / 2);
+        rim.position.y = sy * 0.17;
+        g.add(sw, rim);
+      }
+      group.add(g);
+    }
+  }
+  box(0.9, 0.05, 3.0, mat.steel, rightX, 1.65, -D / 2 + 2.3);
+  const trolley = box(1.1, 0.95, 0.6, mat.teamGloss, W / 2 - 1.6, 0.55, 1.2, 0.03);
+  void trolley;
+  for (let k = 0; k < 5; k++) box(0.95, 0.012, 0.02, mat.dark, W / 2 - 1.6, 0.25 + k * 0.15, 1.51);
+  box(1.12, 0.03, 0.62, mat.worktop, W / 2 - 1.6, 1.04, 1.2);
+  // the big screen on the back wall
+  const big = keep(screenTexture(accent, 99, "timing"));
+  screens.push(big);
+  box(2.9, 1.7, 0.08, mat.dark, -1.8, 3.15, -D / 2 + 0.06, 0.02);
+  const bs = new THREE.Mesh(keep(new THREE.PlaneGeometry(2.76, 1.56)), keep(new THREE.MeshBasicMaterial({ map: big, toneMapped: false })));
+  bs.position.set(-1.8, 3.15, -D / 2 + 0.11);
+  group.add(bs);
+
+  // ── The car's stands (the caller sets the car on them): front and rear stands, a spare nose ──
+  const carSpot = new THREE.Vector3(0, 0.12, -0.6);
+  if (o.stands !== false) {
+    box(0.5, 0.12, 0.3, mat.steel, 0, 0.06, carSpot.z + 3.1);
+    box(0.5, 0.12, 0.3, mat.steel, 0, 0.06, carSpot.z - 2.1);
+    box(0.06, 0.12, 0.06, mat.steel, 0, 0.12, carSpot.z + 3.1);
+  }
+
+  return {
+    group,
+    screens: [big, ...screens.filter((t) => t !== big)],
+    carSpot,
+    spots: {
+      engineer: { p: new THREE.Vector3(-W / 2 + 1.75, 0, -1.6), yaw: Math.PI / 2 + 0.35 },
+      engineer2: { p: new THREE.Vector3(-W / 2 + 1.6, 0, 0.6), yaw: -Math.PI / 2 + 2.4 },
+      mechanicFront: { p: new THREE.Vector3(-1.25, 0, carSpot.z + 1.7), yaw: Math.PI / 2 },
+      mechanicRear: { p: new THREE.Vector3(1.3, 0, carSpot.z - 1.1), yaw: -Math.PI / 2 },
+      mechanicSide: { p: new THREE.Vector3(1.9, 0, carSpot.z + 0.9), yaw: -Math.PI / 2 - 0.4 },
+      chief: { p: new THREE.Vector3(2.9, 0, carSpot.z + 3.2), yaw: -2.6 },
+      under: { p: new THREE.Vector3(-0.95, 0, carSpot.z + 2.2), yaw: Math.PI / 2 },
+    },
+    update(timeS) {
+      void timeS;
+    },
+    dispose() {
+      group.removeFromParent();
+      for (const d of disposables) d.dispose();
+    },
+  };
+}
