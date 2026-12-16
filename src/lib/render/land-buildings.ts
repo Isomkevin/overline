@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { nightGlow } from "./land-life";
 
 export type LandBiome = "savanna" | "temperate" | "arid" | "coastal" | "highland";
 export type BuildingKind =
@@ -136,6 +137,65 @@ function openings(w: number, h: number, d: number, rows: number, dark: THREE.Col
       }
   out.push(coloured(box(1.0, 2.0, 0.08, 0, 1.0, d / 2 + 0.02), dark));
   return out;
+}
+
+/** The panes that light at night, a hair proud of the model's own (null: a kind with none) */
+function windowsGeometry(kind: BuildingKind, variant = 0): THREE.BufferGeometry | null {
+  const g: THREE.BufferGeometry[] = [];
+  const panes = (w: number, d: number, rows: number, y0: number, dy: number) => {
+    const per = Math.max(1, Math.floor(d / 2.6));
+    for (const side of [-1, 1])
+      for (let r = 0; r < rows; r++)
+        for (let i = 0; i < per; i++) g.push(box(0.06, 0.9, 0.75, side * (w / 2 + 0.07), y0 + r * dy, -d / 2 + (d / per) * (i + 0.5)));
+  };
+  switch (kind) {
+    case "house":
+      panes(6, 8, 2, 1.1, 2.7);
+      break;
+    case "longhouse":
+      panes(7, 14, 1, 1.1, 0);
+      break;
+    case "flat":
+      panes(7, 8, 1, 1.1, 0);
+      break;
+    case "shop":
+      g.push(box(11.2, 2.6, 0.06, 0, 1.5, 5.1));
+      for (const x of [-4, 0, 4]) g.push(box(1.4, 1.5, 0.06, x, 5.4, 5.1));
+      break;
+    case "block4":
+    case "block7":
+    case "highrise": {
+      // the floors' windows in rooms 3 m wide round all four faces, about half of them lit (the same rooms each time)
+      const tower = kind === "highrise";
+      const floors = tower ? 21 : kind === "block4" ? 4 : 7;
+      const w = tower ? 20 : kind === "block4" ? 18 : 20, d = tower ? 20 : 14;
+      const fh = tower ? 3.6 : 3.2;
+      const r = seeded(kind.length * 31 + floors + variant * 977);
+      for (let f = 0; f < floors; f++) {
+        const y = (tower ? f + 1 : f) * fh + (tower ? -1.6 : 1.5);
+        for (const [len, along, off] of [
+          [w, "x", d / 2],
+          [w, "x", -d / 2],
+          [d, "z", w / 2],
+          [d, "z", -w / 2],
+        ] as const) {
+          const cells = Math.max(1, Math.floor((len - 2) / 3));
+          for (let c = 0; c < cells; c++) {
+            if (r() > 0.5) continue;
+            const u = -len / 2 + 1 + (c + 0.5) * ((len - 2) / cells);
+            g.push(along === "x" ? box(2.4, tower ? 1.8 : 1.2, 0.06, u, y, off + Math.sign(off) * 0.08) : box(0.06, tower ? 1.8 : 1.2, 2.4, off + Math.sign(off) * 0.08, y, u));
+          }
+        }
+      }
+      break;
+    }
+    case "fuel":
+      g.push(box(15.6, 0.08, 9.6, 0, 4.82));
+      break;
+    default:
+      return null;
+  }
+  return mergeGeometries(g.map((x) => (x.index ? x.toNonIndexed() : x)).map((x) => (x.deleteAttribute("uv"), x)))!;
 }
 
 /** Each kind's near model: walls in `wall`, roof in `roof` (vertex colours, tinted per building later) */
@@ -535,10 +595,16 @@ export function placeBuildings(
 }
 
 /** The buildings as instances: one mesh per kind and 400 m tile, near and far models through a level of detail */
-export function buildBuildings(spots: readonly BuildingSpot[], biome: LandBiome, tile = 400): THREE.Group {
+export function buildBuildings(spots: readonly BuildingSpot[], biome: LandBiome, tile = 900): THREE.Group {
   const root = new THREE.Group();
   root.name = "Overline_Land_Buildings";
   if (!spots.length) return root;
+  // the windows lit at night: about seven in ten buildings with a light on, each its own warmth
+  const glow = nightGlow(0xd9a560);
+  root.userData.dispose = glow.dispose;
+  let lit = 0x9e3779b9;
+  const litRand = () => ((lit = (lit * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const litColour = new THREE.Color();
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, flatShading: true });
   const st = STYLES[biome];
   const m = new THREE.Matrix4();
@@ -565,7 +631,7 @@ export function buildBuildings(spots: readonly BuildingSpot[], biome: LandBiome,
       lod.position.copy(c);
       for (const [g, dist] of [
         [near, 0],
-        [far, 500],
+        [far, 400 + tile * 0.55],
       ] as const) {
         const inst = new THREE.InstancedMesh(g, material, list.length);
         list.forEach((s, i) => {
@@ -582,6 +648,26 @@ export function buildBuildings(spots: readonly BuildingSpot[], biome: LandBiome,
         lod.addLevel(inst, dist);
       }
       root.add(lod);
+      // one of three patterns of lit rooms per tile (one draw for its lights, at night only)
+      {
+        const variant = Math.abs((Math.floor(c.x / tile) * 7 + Math.floor(c.z / tile) * 13) % 3);
+        const mine = list;
+        const wg = mine.length ? windowsGeometry(kind, variant) : null;
+        if (!wg) continue;
+        const lights = new THREE.InstancedMesh(wg, glow.material, mine.length);
+        lights.name = `Overline_${kind}_${key}_Lights${variant}`;
+        lights.position.copy(c);
+        mine.forEach((s, i) => {
+          q.setFromAxisAngle(up, s.yaw);
+          m.compose(v.set(s.x - c.x, s.y - c.y, s.z - c.z), q, sc.set(s.scale, s.scale * (s.tall ?? 1), s.scale));
+          lights.setMatrixAt(i, m);
+          const on = litRand() < (kind === "fuel" || kind === "shop" || kind === "highrise" ? 0.95 : 0.7);
+          lights.setColorAt(i, on ? litColour.setRGB(0.75 + litRand() * 0.35, 0.7 + litRand() * 0.3, 0.6 + litRand() * 0.3) : litColour.setRGB(0, 0, 0));
+        });
+        lights.computeBoundingSphere();
+        glow.add(lights);
+        root.add(lights);
+      }
     }
   }
   return root;

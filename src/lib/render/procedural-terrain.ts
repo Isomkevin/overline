@@ -4,6 +4,7 @@ import { evaluateSampleLateralHeightM } from "@/lib/track-data";
 import { createGltfLoader } from "@/lib/render/gltf-loader";
 import { withBasePath } from "@/lib/base-path";
 import { attachSceneryInstances } from "@/lib/render/scenery-instances";
+import { buildLandLife } from "@/lib/render/land-life";
 import { buildFlora, floraTint, FLORA, type FloraBiome, type FloraKind, type FloraSpot } from "@/lib/render/biome-flora";
 import { buildBuildings, buildStreets, FOOT, placeBuildings, type BuildingSpot, type LandSite, type Settlement, type Street } from "@/lib/render/land-buildings";
 
@@ -1269,6 +1270,9 @@ export function buildProceduralLand(o: ProceduralTerrainOptions, onTrees?: () =>
     if (buildings.length) group.add(buildBuildings(buildings, biome));
     const roads = buildStreets(streets, site.heightAt, site.wet);
     if (roads) group.add(roads);
+    // cars on the streets and the roads, people and lamps in a town or a city
+    const life = buildLandLife(streets, site.heightAt, site.wet, seedOf(`${o.id}:life`), light);
+    group.add(life.group);
     // `?profile`: where they stand, for pictures (the free camera)
     if (typeof window !== "undefined" && /[?&]profile/.test(window.location?.search ?? ""))
       (window as unknown as { __lcBuildings?: unknown }).__lcBuildings = buildings.map((b) => ({ kind: b.kind, x: b.x, y: b.y, z: b.z }));
@@ -1281,7 +1285,7 @@ export function buildProceduralLand(o: ProceduralTerrainOptions, onTrees?: () =>
     if (biome === "savanna") return;
     const spots = placeFlora(land, rngFor(`${o.id}:flora`), light, biome);
     for (const k of Object.keys(spots) as FloraKind[]) spots[k] = spots[k].filter((s) => !cleared(s.x, s.z, 4));
-    group.add(buildFlora(spots, 300, { x: field.cx, z: field.cz, r: 700 }));
+    group.add(buildFlora(spots, 500, { x: field.cx, z: field.cz, r: 700 }));
   };
   if (o.foliageUrl || o.foliage) {
     const treeRand = rngFor(`${o.id}:trees`);

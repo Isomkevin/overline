@@ -360,6 +360,7 @@ import { PitCameraDirector } from "@/lib/render/pit-camera";
 import { PaddockRaceLink } from "@/lib/paddock/paddock-race-link";
 import { createRaceGarage, type RaceGarage } from "@/lib/render/race-garage";
 import { chosenKit, onKitsChange } from "@/lib/mods/team-kit";
+import { setLandNight } from "@/lib/render/land-life";
 import { GARAGE_BAY, hideGarageBay, showGarageBay } from "@/lib/render/procedural-venue";
 import { createPitGuideVisual } from "@/lib/render/pit-guide-visual";
 import { pitGuideWanted } from "@/lib/sim/pit/pit-guide";
@@ -9785,6 +9786,7 @@ export class DriveSession {
         stormLightning?.lightsReset();
         const nightShare = nightShareOf(skyConditions.elevationDeg);
         venueNight?.setNight(nightShare);
+        setLandNight(nightShare);
         postFx.setNightShare(nightShare);
         // The weather's, the time's and the circuit's colour grade (a clear day at most circuits: today's look)
         if (gradeLut.update({ night: nightShare, elevationDeg: skyConditions.elevationDeg, cloud: wx.cloudCover, rain: wx.rainIntensity, trackId })) {
