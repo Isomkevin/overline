@@ -581,6 +581,156 @@ interface DressInput {
 }
 
 /** Everything the simulator reads besides the centreline: sectors, gates, grid, cameras, kerbs, walls, turns */
+/** The generated pit lane: what pitLanePlan lays out, in the track data's `pitLane` (v2) form (sim/pit/pit-lane.ts) */
+const PIT_LANE_WIDTH_M = 7;
+/** The lane's centre from the road's edge (m): the pit wall's room between them */
+const PIT_LANE_OFF_EDGE_M = 7.5;
+/** Boxes this far past the lane's centre, on the garage side, this far apart (m) */
+const PIT_BOX_OFFSET_M = 3.2;
+const PIT_BOX_SPACING_M = 7;
+/** The garages' wall this far past the boxes (m) */
+const PIT_GARAGE_PAST_BOX_M = 7;
+/** Turning off the road and back onto it, over these lengths (m) */
+const PIT_RAMP_IN_M = 80;
+const PIT_RAMP_OUT_M = 90;
+/** At least this many boxes, or no pit lane (a career grid of ten teams needs ten) */
+const PIT_MIN_BOXES = 10;
+
+interface PitPlan {
+  /** -1: the lane is on the left of the lap's direction, 1: on the right */
+  side: -1 | 1;
+  /** Sample indices the lane runs beside (the run-off widened to the garages) */
+  span: number[];
+  /** The garages' wall from the centreline (m) */
+  garageM: number;
+  data: {
+    v: 2;
+    entryS: number;
+    exitS: number;
+    widthM: number;
+    centerline: number[][];
+    leaveM: number;
+    rejoinM: number;
+    limitStartM: number;
+    limitEndM: number;
+    boxes: number[][];
+    limitKmh: number;
+  };
+}
+
+/**
+ * A pit lane beside the main straight: it leaves the road where the straight starts, runs parallel to it
+ * `PIT_LANE_OFF_EDGE_M` out from the road's edge past the start line, and rejoins before turn 1's braking zone. The
+ * boxes stand along its garage side. It goes on the side with the most room; a circuit with too little room (another
+ * stretch of road close by) or too short a straight for ten boxes gets none, as before.
+ */
+function pitLanePlan(c: {
+  L: number;
+  n: number;
+  half: number;
+  samples: Sample[];
+  ys: number[];
+  clear: { left: Float64Array; right: Float64Array };
+  runToT1: number;
+  at: (s: number) => number;
+  wrapS: (s: number) => number;
+}): PitPlan | null {
+  const { L, half, samples, ys, clear, runToT1, at, wrapS } = c;
+  const laneOff = half + PIT_LANE_OFF_EDGE_M;
+  const garageM = laneOff + PIT_BOX_OFFSET_M + PIT_GARAGE_PAST_BOX_M;
+  // Lap metres: the lane starts turning off where the straight begins, and is back on the road before turn 1's braking
+  const startS = -(START_OFFSET_M - 10);
+  const endS = runToT1 - 100;
+  const parallelFrom = startS + PIT_RAMP_IN_M;
+  const parallelTo = endS - PIT_RAMP_OUT_M;
+  if (parallelTo - parallelFrom < (PIT_MIN_BOXES - 1) * PIT_BOX_SPACING_M + 26) return null;
+  // The side with room for the garages all along (half the clearance to the next stretch of road, as the walls)
+  let side: -1 | 1 | 0 = 0;
+  let best = 0;
+  for (const sd of [1, -1] as const) {
+    let room = Infinity;
+    for (let s = startS; s <= endS; s += SAMPLE_SPACING_M) room = Math.min(room, (sd < 0 ? clear.left : clear.right)[at(s)] / 2 - 1);
+    if (room > best) {
+      best = room;
+      side = sd;
+    }
+  }
+  if (!side || best < garageM + 1) return null;
+  const sd = side;
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  /** The lane's offset from the centreline at a lap position: on the road's edge at either end, out to the lane between */
+  const offAt = (s: number) => {
+    const onRoad = half - 2;
+    if (s <= startS) return onRoad;
+    if (s < parallelFrom) return onRoad + (laneOff - onRoad) * smooth((s - startS) / PIT_RAMP_IN_M);
+    if (s <= parallelTo) return laneOff;
+    if (s < endS) return laneOff + (onRoad - laneOff) * smooth((s - parallelTo) / PIT_RAMP_OUT_M);
+    return onRoad;
+  };
+  const pointAt = (s: number, off: number) => {
+    // Between two samples: the lap position's own point, not the nearest sample's
+    const u = wrapS(s) / SAMPLE_SPACING_M;
+    const i = Math.floor(u) % c.n;
+    const j = (i + 1) % c.n;
+    const p = samples[i];
+    const q = samples[j];
+    const fr = u - Math.floor(u);
+    const x = p.x + (q.x - p.x) * fr;
+    const z = p.z + (q.z - p.z) * fr;
+    const y = ys[i] + (ys[j] - ys[i]) * fr;
+    return { x: x + p.rx * sd * off, y, z: z + p.rz * sd * off, tx: p.tx, tz: p.tz };
+  };
+  const STEP = 2;
+  const centerline: number[][] = [];
+  let laneM = 0;
+  let leaveM = NaN;
+  let rejoinM = NaN;
+  let prev: { x: number; z: number } | null = null;
+  const laneMAtS = new Map<number, number>();
+  for (let s = startS; s <= endS + 1e-6; s += STEP) {
+    const off = offAt(s);
+    const pt = pointAt(s, off);
+    if (prev) laneM += Math.hypot(pt.x - prev.x, pt.z - prev.z);
+    prev = pt;
+    laneMAtS.set(Math.round(s), laneM);
+    // off the road (its edge plus the lane's own half width clear of it) from here to there
+    if (Number.isNaN(leaveM) && off - PIT_LANE_WIDTH_M / 2 > half + 2) leaveM = laneM;
+    if (!Number.isNaN(leaveM) && off - PIT_LANE_WIDTH_M / 2 > half + 2) rejoinM = laneM;
+    centerline.push([round(pt.x), round(pt.y, 3), round(pt.z)]);
+  }
+  if (Number.isNaN(leaveM) || rejoinM - leaveM < 120) return null;
+  // Boxes: evenly along the parallel stretch, past the lane's centre on the garage side, facing down the lane
+  const boxes: number[][] = [];
+  const room = parallelTo - parallelFrom - 26;
+  const count = Math.min(20, Math.floor(room / PIT_BOX_SPACING_M) + 1);
+  const first = parallelFrom + 13 + (room - (count - 1) * PIT_BOX_SPACING_M) / 2;
+  for (let b = 0; b < count; b++) {
+    const s = first + b * PIT_BOX_SPACING_M;
+    const pt = pointAt(s, laneOff + PIT_BOX_OFFSET_M);
+    boxes.push([round(pt.x), round(pt.y, 3), round(pt.z), round(Math.atan2(pt.tx, pt.tz), 4)]);
+  }
+  const span: number[] = [];
+  for (let s = startS; s <= endS; s += SAMPLE_SPACING_M) if (offAt(s) > half + 1) span.push(at(s));
+  return {
+    side: sd,
+    span,
+    garageM,
+    data: {
+      v: 2,
+      entryS: round(wrapS(startS), 1),
+      exitS: round(wrapS(endS), 1),
+      widthM: PIT_LANE_WIDTH_M,
+      centerline,
+      leaveM: round(leaveM, 1),
+      rejoinM: round(rejoinM, 1),
+      limitStartM: round(leaveM + 10, 1),
+      limitEndM: round(rejoinM - 10, 1),
+      boxes,
+      limitKmh: 60,
+    },
+  };
+}
+
 function dress({ spec, name, place, samples, trace, scale, ro, speed, ys, clear, mainLen }: DressInput) {
   const L = spec.lengthM;
   const n = samples.length;
@@ -804,8 +954,25 @@ function dress({ spec, name, place, samples, trace, scale, ro, speed, ys, clear,
     }
     if (!moved) break;
   }
-  const wallL = fit(pavedL, gravelL, wallLimitL, tightL);
-  const wallR = fit(pavedR, gravelR, wallLimitR, tightR);
+  // The pit lane (pitLanePlan): along the main straight on its roomier side, with the garages' wall behind its boxes
+  const pit = pitLanePlan({ L, n, half, samples, ys, clear, runToT1, at, wrapS });
+  if (pit) {
+    const paved = pit.side < 0 ? pavedL : pavedR;
+    const gravel = pit.side < 0 ? gravelL : gravelR;
+    const limit = pit.side < 0 ? wallLimitL : wallLimitR;
+    for (const i of pit.span) {
+      gravel[i] = 0;
+      paved[i] = Math.max(paved[i], pit.garageM - half - 1);
+      limit[i] = Math.max(limit[i], pit.garageM);
+    }
+  }
+  const wallL = fit(pavedL, gravelL, wallLimitL, pit?.side === -1 ? () => Infinity : tightL);
+  const wallR = fit(pavedR, gravelR, wallLimitR, pit?.side === 1 ? () => Infinity : tightR);
+  if (pit) {
+    // The garages' wall stands behind the boxes all along the lane, past the smoothing that would pull it in
+    const wall = pit.side < 0 ? wallL : wallR;
+    for (const i of pit.span) wall[i] = Math.max(wall[i], pit.garageM);
+  }
 
   const nCams = Math.min(16, Math.max(6, Math.round(L / 300)));
   const cameras = Array.from({ length: nCams }, (_, c) => {
@@ -903,7 +1070,7 @@ function dress({ spec, name, place, samples, trace, scale, ro, speed, ys, clear,
       city: place,
       lengthMeters: L,
       widthMeters: `${spec.widthM}m`,
-      pitboxes: 0,
+      pitboxes: pit ? pit.data.boxes.length : 0,
       direction: spec.direction,
       geotags: [] as string[],
       author: "Overline track generator (src/lib/trackgen)",
@@ -923,7 +1090,7 @@ function dress({ spec, name, place, samples, trace, scale, ro, speed, ys, clear,
     sectors,
     checkpoints,
     spawnGrid,
-    pitLane: { none: true },
+    pitLane: pit ? pit.data : { none: true as const },
     boundaries: { spacingM: SAMPLE_SPACING_M, left, right, wallLeft, wallRight },
     samples: rawSamples,
   };
