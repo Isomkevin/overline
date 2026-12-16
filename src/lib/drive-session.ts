@@ -348,6 +348,7 @@ import { ClipSampleWindow, mixTapAvailable, startMixTap, type MixTap } from "@/l
 import { PitStopManager } from "@/lib/sim/pit/pit-stop";
 import { withPlayerPit } from "@/lib/broadcast/player-pit";
 import { pitBoxIndex } from "@/lib/sim/pit/ai-pit";
+import { crewErrorText } from "@/lib/sim/pit/pit-crew";
 import { createPitBoxVisual } from "@/lib/render/pit-box-visual";
 import { createPitGuideVisual } from "@/lib/render/pit-guide-visual";
 import { pitGuideWanted } from "@/lib/sim/pit/pit-guide";
@@ -1966,6 +1967,7 @@ export class DriveSession {
         skill: aiSkillNow(),
         peers: takeSparePeers(car),
         specs: raceOverride?.paddock?.specs,
+        crews: raceOverride?.paddock?.crews,
       });
     };
     /**
@@ -2042,6 +2044,7 @@ export class DriveSession {
         car.setPerformanceSpec?.(raceOverride?.paddock?.playerSpec ?? null);
         const wf = new WorkerAiField(link, getTrackEnv(), car, drivers.length, aiSkillNow(), () => car.groundQuery ?? null, named);
         wf.specs = raceOverride?.paddock?.specs;
+        wf.crews = raceOverride?.paddock?.crews;
         return wf;
       }
       const spare = aiFieldSpare;
@@ -7676,6 +7679,8 @@ export class DriveSession {
           if (physics.telemetry.race?.phase === "racing") pitStop.noteCompound(physics.tireCompound);
           // The player's box: the one the field leaves the player (ai-pit.ts), or the middle one outside a race
           pitStop.boxIndex = pitBoxIndex(pitStop.lane, 0, physics.telemetry.race?.fieldSize ?? 1);
+          // The player's team's pit crew: the Paddock's in a career round (pit-crew.ts), else an average one
+          pitStop.crew = raceOverride?.paddock?.playerCrew ?? null;
           const dmg = physics.telemetry.race?.damage;
           const step = pitStop.update({
             dtS: dtSeconds,
@@ -7689,7 +7694,21 @@ export class DriveSession {
           if (step.speeding) {
             aiField?.penalisePlayer(5, "pit_speeding", tx("game.pit.speeding", { limit: pitStop.limitKmh }));
           }
-          if (step.serviced) servicePitStop(step.serviced.compound, step.serviced.repair);
+          if (step.serviced) {
+            servicePitStop(step.serviced.compound, step.serviced.repair);
+            // The field drove the car in on its autopilot: it drives it out again
+            aiField?.playerCrewDone?.();
+          }
+          if (step.crewError) {
+            const text = crewErrorText(step.crewError);
+            if (step.crewError.kind === "unsafe-release") aiField?.penalisePlayer(5, "unsafe_release", text);
+            else engineer.answer(step.crewError.kind === "sticky-nut" ? "Sorry, sticky wheel nut. We lost a bit there." : `${text}.`, performance.now());
+          }
+          // A stop called on the radio while the autopilot drives (engineer mode, or the autopilot key): the field takes
+          // the car down the lane to the box the way it takes its own (ai-pit.ts), and the crew above does the work
+          aiField?.setPlayerPitCall?.(
+            physics.aiAutopilot && pitStop.enabled && step.telemetry.strategy.boxRequested ? { compound: step.telemetry.strategy.nextCompound } : null
+          );
           physics.telemetry.pit = pitStop.enabled ? step.telemetry : undefined;
           // At the flag: a required stop not made is time added (30 s each); open-wheel dry races also require two dry compounds
           const status = physics.telemetry.race;

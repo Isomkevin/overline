@@ -30,6 +30,8 @@ export interface Staff {
   simulation: number;
   /** The regulatory specialist: the defence in a hearing, the eye for a rival's trick */
   regulatory: number;
+  /** The pit crew: how fast and how clean its stops are (sim/pit/pit-crew.ts) */
+  pitcrew: number;
 }
 
 export interface Project {
@@ -103,7 +105,7 @@ export function buildConstructors(seed: string, playerTeam: string, playerCode: 
   const rnd = (k: string) => seeded(`${seed}:${k}`);
   const staffOf = (k: string, base: number): Staff => {
     const lv = (d: string) => Math.max(1, Math.min(5, Math.round(base + (rnd(`${k}:${d}`) - 0.5) * 2)));
-    return { aero: lv("aero"), chassis: lv("chassis"), powertrain: lv("pt"), simulation: lv("sim"), regulatory: lv("reg") };
+    return { aero: lv("aero"), chassis: lv("chassis"), powertrain: lv("pt"), simulation: lv("sim"), regulatory: lv("reg"), pitcrew: lv("pit") };
   };
   const strength = (k: string, s: number): CarPerformanceSpec => ({
     ...NEUTRAL_SPEC,
@@ -122,7 +124,7 @@ export function buildConstructors(seed: string, playerTeam: string, playerCode: 
       personality: "innovator",
       player: true,
       budgetK: 2400,
-      staff: { aero: 2, chassis: 2, powertrain: 2, simulation: 2, regulatory: 3 },
+      staff: { aero: 2, chassis: 2, powertrain: 2, simulation: 2, regulatory: 3, pitcrew: 2 },
       baseSpec: strength("player", 0.4),
       fitted: [],
       shelf: [],
@@ -178,4 +180,16 @@ export function buildWeeks(team: Constructor, weeks: number, department: Departm
 
 export function teamOfDriver(teams: readonly Constructor[], code: string): Constructor | undefined {
   return teams.find((t) => t.drivers.includes(code));
+}
+
+/**
+ * A team's pit crew (sim/pit/pit-crew.ts): its pit-crew department's level (1-5) sets how good, the team's own seed how
+ * the five skills spread around that. The same team and level give the same crew every round.
+ */
+export function crewOf(team: Pick<Constructor, "id" | "staff">, seed = ""): import("@/lib/sim/pit/pit-crew").CrewAttributes {
+  const level = team.staff.pitcrew ?? 2;
+  const quality = 0.12 + 0.17 * (Math.max(1, Math.min(5, level)) - 1) + 0.06;
+  const r = (k: string) => seeded(`${seed}:${team.id}:crew:${k}`);
+  const one = (k: string) => Math.max(0, Math.min(1, quality + (r(k) - 0.5) * 0.2));
+  return { wheels: one("w"), jacks: one("j"), consistency: one("c"), release: one("r"), drilled: one("d") };
 }

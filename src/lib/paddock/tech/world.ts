@@ -11,7 +11,8 @@
  * race (a career round, paddock-race.ts) or from `simulateRound` (a background round, the verify suite).
  */
 import { NEUTRAL_SPEC, type CarPerformanceSpec } from "@/lib/sim/performance-spec";
-import { buildConstructors, buildWeeks, PERSONALITY, seeded, teamOfDriver, teamSpec, type Constructor } from "./constructors";
+import { buildConstructors, buildWeeks, crewOf, PERSONALITY, seeded, teamOfDriver, teamSpec, type Constructor } from "./constructors";
+import type { CrewAttributes } from "@/lib/sim/pit/pit-crew";
 import { decideHearing, raceable, reasonsText, verdictLabel, type Evidence, type HearingOutcome, type Precedent } from "./hearing";
 import { partById, PART_CATALOGUE, type Department, type PartTemplate } from "./parts";
 import { baseRulebook, clauseById, rulebookFor, type Rulebook } from "./regulations";
@@ -133,6 +134,17 @@ const say = (w: TechWorld, kind: NewsItem["kind"], text: string, team?: string) 
 // ── What goes on track ──
 
 /** Every car's spec for a race: the player's team's car, and each AI driver's constructor's car by driver code */
+/** Every car's pit crew for a career round: the player's team's, and each rival's by driver id (sim/pit/pit-crew.ts) */
+export function raceCrews(w: TechWorld): { playerCrew: CrewAttributes; crews: Record<string, CrewAttributes> } {
+  const crews: Record<string, CrewAttributes> = {};
+  for (const t of w.teams) {
+    if (t.player) continue;
+    const c = crewOf(t, w.seed);
+    for (const code of t.drivers) crews[code] = c;
+  }
+  return { playerCrew: crewOf(player(w), w.seed), crews };
+}
+
 export function raceSpecs(w: TechWorld): { playerSpec: CarPerformanceSpec; specs: Record<string, CarPerformanceSpec> } {
   const specs: Record<string, CarPerformanceSpec> = {};
   for (const t of w.teams) {
@@ -488,7 +500,7 @@ function factories(w: TechWorld): void {
     const choice = chooseProject(w, t, book, nextBook);
     // Nothing worth building, and money in the bank: a better lead for the weakest department
     if (!choice && t.budgetK > 2500) {
-      const dept = (["aero", "chassis", "powertrain", "simulation", "regulatory"] as const).reduce((a, b) => (t.staff[b] < t.staff[a] ? b : a));
+      const dept = (["aero", "chassis", "powertrain", "simulation", "regulatory", "pitcrew"] as const).reduce((a, b) => (t.staff[b] < t.staff[a] ? b : a));
       if (t.staff[dept] < 5) {
         t.budgetK -= STAFF_HIRE_K(t.staff[dept]);
         t.staff[dept] += 1;

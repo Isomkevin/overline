@@ -7,7 +7,8 @@
  */
 import type { CarPerformanceSpec } from "@/lib/sim/performance-spec";
 import type { CareerRun } from "@/lib/career/career-state";
-import { advanceRound, createWorld, raceSpecs, simulateRound, type RoundResult, type TechWorld } from "./world";
+import { advanceRound, createWorld, raceCrews, raceSpecs, simulateRound, type RoundResult, type TechWorld } from "./world";
+import type { CrewAttributes } from "@/lib/sim/pit/pit-crew";
 import type { CircuitFeatures } from "./circuit-features";
 import { TYPICAL_CIRCUIT } from "./surrogate";
 
@@ -67,6 +68,14 @@ export function loadTech(info: GridInfo): SavedWorld {
     writeAll(all);
     return w;
   }
+  // A world saved before the pit-crew department: every team gets one (the player's at 2, a rival's at its engineers' level)
+  if (w.teams.some((t) => t.staff.pitcrew === undefined)) {
+    for (const t of w.teams) {
+      if (t.staff.pitcrew === undefined) t.staff.pitcrew = t.player ? 2 : Math.max(1, Math.min(5, Math.round((t.staff.chassis + t.staff.powertrain) / 2)));
+    }
+    all[info.careerId] = w;
+    writeAll(all);
+  }
   if (w.gridKey !== info.gridKey) {
     w = { ...dealGrid(w, info.grid), gridKey: info.gridKey, roundsPerSeason: Math.max(2, info.roundsPerSeason), roundsRecorded: [] };
     all[info.careerId] = w;
@@ -96,6 +105,12 @@ function dealGrid<T extends TechWorld>(w: T, grid: readonly string[]): T {
     t.drivers.push(id);
   });
   return { ...w, teams };
+}
+
+/** Every car's pit crew for a career round: the player's, and each rival's by id */
+export function crewsForRound(w: TechWorld): { playerCrew: CrewAttributes; crewsById: Record<string, CrewAttributes> } {
+  const { playerCrew, crews } = raceCrews(w);
+  return { playerCrew, crewsById: crews };
 }
 
 /** Every car's spec for a career round: the player's, and each rival's by id */

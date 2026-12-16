@@ -310,6 +310,15 @@ export function useCareerDrive(d: CareerDriveDeps) {
             return spec && r ? [[rivalAsDriver(r, profile.code).code, spec]] : [];
           })
         );
+        // Their pit crews the same way (sim/pit/pit-crew.ts), the player's team's as 'YOU'
+        brief.crews = Object.fromEntries([
+          ...(brief.playerCrew ? [["YOU", brief.playerCrew] as const] : []),
+          ...plan.drivers.flatMap((x) => {
+            const crew = brief.crewsById?.[x.id];
+            const r = run.rivals.find((rv) => rv.id === x.id);
+            return crew && r ? [[rivalAsDriver(r, profile.code).code, crew] as const] : [];
+          }),
+        ]);
       }
       careerDrive = { runId, mode, plan, ownCar, lapsLed: 0, lastLap: 0, recorded: false, test, paddockPlays: brief?.plays.map((p) => p.ref) };
       setDriving(true);

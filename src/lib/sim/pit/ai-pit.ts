@@ -15,7 +15,8 @@
  */
 import type { TireCompound } from "@/types/f1";
 import type { PitBox, PitLaneModel } from "./pit-lane";
-import { tyreChangeS } from "./pit-stop";
+import { planService, type CrewAttributes, type ServicePlan } from "./pit-crew";
+import { PitMachine } from "./pit-machine";
 
 /** The field turns the car off the road this far before the lane leaves it (m along the lap) */
 export const AI_PIT_TAKEOVER_BEFORE_M = 35;
@@ -61,6 +62,21 @@ export interface AiPitOrder {
   weather?: boolean;
 }
 
+export interface AiPitRunOptions {
+  /** The team's pit crew (pit-crew.ts); an average one if not given */
+  crew?: Partial<CrewAttributes> | null;
+  /**
+   * The car is held in its box until `crewDone` (the player's car driven in on its autopilot: the page's own crew,
+   * pit-stop.ts, does the work and says when it is done); at most `HOLD_FOR_CREW_MAX_S`
+   */
+  holdForCrew?: boolean;
+  /** Race time the run starts at (s), for the machine's log */
+  atS?: number;
+}
+
+/** A car held for its crew is let go after this long whatever (s) */
+const HOLD_FOR_CREW_MAX_S = 30;
+
 export interface AiPitPose {
   x: number;
   z: number;
@@ -95,6 +111,14 @@ export class AiPitRun {
   serviceTotalS = 0;
   holdS = 0;
   readonly order: AiPitOrder;
+  /** The stop as a state machine (pit-machine.ts): called, entry, lane, boxing, service, release, exit, racing */
+  readonly machine = new PitMachine();
+  /** The crew's plan for this stop, from the moment the car stopped (null until it has) */
+  plan: ServicePlan | null = null;
+  private readonly crew: Partial<CrewAttributes> | null;
+  private readonly holdForCrew: boolean;
+  private crewFinished = false;
+  private timeS: number;
   private readonly startLaneM: number;
   private readonly startOffsetM: number;
   private readonly entryDecel: number;
@@ -108,9 +132,14 @@ export class AiPitRun {
     readonly box: PitBox | null,
     start: { x: number; z: number; speedMs: number },
     order: AiPitOrder,
-    private readonly rng: () => number
+    private readonly rng: () => number,
+    opts: AiPitRunOptions = {}
   ) {
     this.order = order;
+    this.crew = opts.crew ?? null;
+    this.holdForCrew = opts.holdForCrew === true;
+    this.timeS = opts.atS ?? 0;
+    this.machine.walk(["called", "entry"], this.timeS);
     // Only the lane's first stretch: further down it may pass close to the lap elsewhere (Monaco)
     const near = lane.nearestLaneM(start.x, start.z, lane.leaveM + 60);
     this.startLaneM = near.laneM;
@@ -163,14 +192,36 @@ export class AiPitRun {
    * the zone). Returns the pose, `service` the frame the crew finishes (fit the tyres, repair), or `release` once the car
    * is back on the road
    */
+  /** The page's crew is done with the player's car (`holdForCrew`): it may go */
+  crewDone(): void {
+    this.crewFinished = true;
+  }
+
+  /** Seconds since the car stopped in its box (0 before) */
+  get serviceElapsedS(): number {
+    return this.phase === "service" || this.plan ? Math.max(0, this.serviceTotalS - this.serviceLeftS) : 0;
+  }
+
   step(dt: number, exitClear: boolean): { pose: AiPitPose; serviced: boolean; release: boolean } {
     const lane = this.lane;
     let serviced = false;
+    this.timeS += dt;
     if (this.phase === "service") {
       this.serviceLeftS = Math.max(0, this.serviceLeftS - dt);
+      const waited = this.serviceTotalS - this.serviceLeftS;
+      if (this.holdForCrew) {
+        // The page's crew sets the stop: the plan is drawn out to the time it really takes
+        if (this.crewFinished || waited >= HOLD_FOR_CREW_MAX_S) {
+          this.serviceLeftS = 0;
+        } else if (this.serviceLeftS <= 0) {
+          this.serviceLeftS = 0.001;
+          this.serviceTotalS += dt;
+        }
+      }
       if (this.serviceLeftS <= 0) {
         this.phase = "out";
         serviced = true;
+        this.machine.to("release", this.timeS);
       }
       return { pose: this.poseAt(this.laneM), serviced, release: false };
     }
@@ -182,11 +233,15 @@ export class AiPitRun {
       const stopAt = this.box ? this.box.laneM : (lane.limitStartM + lane.limitEndM) / 2;
       const toStop = stopAt - m;
       v = Math.min(v, Math.sqrt(2 * BOX_DECEL * Math.max(0, toStop)));
+      if (m >= lane.limitStartM) this.machine.to("lane", this.timeS);
+      if (this.box && m >= this.box.laneM - intoBoxRunM(this.box) && this.machine.state === "lane") this.machine.to("boxing", this.timeS);
       if (toStop <= 0.3 && v < 0.6) {
         this.laneM = stopAt;
         this.speedMs = 0;
         this.phase = "service";
-        this.serviceTotalS = this.serviceLeftS = Math.max(tyreChangeS(this.rng), this.order.repairS);
+        this.plan = planService(this.crew, { tyres: true, repairS: this.order.repairS }, this.rng);
+        this.serviceTotalS = this.serviceLeftS = this.plan.totalS;
+        this.machine.walk(this.machine.state === "entry" ? ["lane", "boxing", "service"] : this.machine.state === "lane" ? ["boxing", "service"] : ["service"], this.timeS);
         return { pose: this.poseAt(this.laneM), serviced, release: false };
       }
     } else {
@@ -200,7 +255,9 @@ export class AiPitRun {
     }
     this.speedMs = v;
     this.laneM = Math.min(lane.lengthM, m + v * dt);
+    if (this.phase === "out" && this.laneM >= lane.limitEndM) this.machine.to("exit", this.timeS);
     const release = this.phase === "out" && this.laneM >= this.releaseM;
+    if (release) this.machine.walk(this.machine.state === "release" ? ["exit", "racing"] : ["racing"], this.timeS);
     return { pose: this.poseAt(this.laneM), serviced, release };
   }
 }

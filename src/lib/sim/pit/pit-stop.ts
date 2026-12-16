@@ -20,6 +20,8 @@ import { TIRE_COMPOUNDS, type ControlInputs, type PitPhase, type PitStrategyStat
 import { PIT_LIMIT_KMH_DEFAULT, type PitLaneModel } from "./pit-lane";
 import { applySpeedLimiter } from "../race-start";
 import { twoDryCompoundRuleSatisfied } from "../race-rules";
+import { planService, type CrewAttributes, type ServicePlan } from "./pit-crew";
+import { PitMachine, type PitState } from "./pit-machine";
 
 /** Over the limit by more than this (km/h) ... */
 export const SPEEDING_MARGIN_KMH = 3;
@@ -55,6 +57,8 @@ export interface PitStepResult {
   speeding: boolean;
   /** The crew finished this frame: fit `compound`, repair when `repair` */
   serviced: { compound: TireCompound; repair: boolean } | null;
+  /** A job went wrong at the stop that finished this frame (pit-crew.ts) */
+  crewError: ServicePlan["error"];
 }
 
 /** A tyre change: most stops clean, some with a sticky wheel nut (s) */
@@ -98,6 +102,15 @@ export class PitStopManager {
   twoDryCompoundsRequired = false;
   /** Pit stops are part of this session (an AI race or practice; not online) */
   enabled = true;
+  /** The team's pit crew (pit-crew.ts): the Paddock's, else an average one */
+  crew: Partial<CrewAttributes> | null = null;
+  /** The stop as a state machine (pit-machine.ts), the same as the AI cars' */
+  readonly machine = new PitMachine();
+  /** The crew's plan for the stop under way or just made (null: none yet this visit) */
+  private plan: ServicePlan | null = null;
+  private clockS = 0;
+  /** The race's time, for the machine's log (s) */
+  raceTimeS: number | null = null;
 
   constructor(
     readonly lane: PitLaneModel | null,
@@ -158,6 +171,8 @@ export class PitStopManager {
     this.stopsMade = 0;
     this.compoundsUsed.clear();
     this.strategy.boxRequested = false;
+    this.plan = null;
+    this.machine.reset(true);
     if (compound) {
       this.strategy.nextCompound = compound;
       this.compoundsUsed.add(compound);
@@ -167,7 +182,45 @@ export class PitStopManager {
   }
 
   update(f: PitFrame): PitStepResult {
+    const r = this.step(f);
+    this.clockS += f.dtS;
+    this.machine.advanceTo(this.stateOf(f), this.raceTimeS ?? this.clockS);
+    return r;
+  }
+
+  /** The machine's state for the phase this frame left the stop in */
+  private stateOf(f: PitFrame): PitState {
+    switch (this.phase) {
+      case "track":
+        // A stop called on the radio stands from the call to the turn-off
+        return this.enabled && this.lane && this.strategy.boxRequested ? "called" : "racing";
+      case "approach":
+        return "called";
+      case "lane": {
+        if (this.servicedThisVisit) return f.lane?.inLimitZone ? "release" : "exit";
+        if (f.lane?.inLimitZone) return "lane";
+        const st = this.machine.state;
+        // Off the road before the limit line: the entry road; past it again without a stop: a drive-through's exit
+        return st === "racing" || st === "called" || st === "entry" ? "entry" : "exit";
+      }
+      case "box":
+        return "boxing";
+      case "servicing":
+        return "service";
+      case "released":
+        return "release";
+    }
+  }
+
+  /** The crew's plan for the stop under way (or the one just made) and seconds since the car stopped */
+  get service(): { plan: ServicePlan; elapsedS: number } | null {
+    if (!this.plan) return null;
+    return { plan: this.plan, elapsedS: Math.max(0, this.serviceTotalS - this.serviceLeftS) };
+  }
+
+  private step(f: PitFrame): PitStepResult {
     const lane = this.lane;
+    let crewError: ServicePlan["error"] = null;
     const speedKmh = Math.max(0, f.speedMs * 3.6);
     let speeding = false;
     let serviced: PitStepResult["serviced"] = null;
@@ -186,7 +239,8 @@ export class PitStopManager {
         this.enabled && lane && this.strategy.boxRequested && lane.besideLap(f.trackS, APPROACH_M)
           ? "approach"
           : "track";
-      return { telemetry: this.telemetry(null, speedKmh, f), speeding, serviced };
+      if (!this.wasInLane) this.plan = null;
+      return { telemetry: this.telemetry(null, speedKmh, f), speeding, serviced, crewError };
     }
     this.wasInLane = true;
     this.autoLimiter = spot.inLimitZone;
@@ -211,16 +265,18 @@ export class PitStopManager {
         this.strategy.boxRequested = false;
         this.stopsMade++;
         this.compoundsUsed.add(serviced.compound);
+        crewError = this.plan?.error ?? null;
       }
     } else if (box && !this.servicedThisVisit) {
       const along = Math.abs(spot.laneM - box.laneM);
       const across = Math.abs(spot.offsetM - box.offsetM);
       const inBox = along <= BOX_ALONG_M && across <= BOX_ACROSS_M;
       if (inBox && speedKmh <= STOP_SPEED_KMH && f.canService) {
-        this.tyreSNow = tyreChangeS();
         this.repairSNow = this.strategy.repairDamage ? repairS(f.damage, f.punctures) : 0;
-        // Tyres and repairs go on at the same time; the longer job sets the stop
-        this.serviceTotalS = Math.max(this.tyreSNow, this.repairSNow);
+        // The crew's plan (pit-crew.ts): tyres and repairs at the same time, the longer job sets the stop
+        this.plan = planService(this.crew, { tyres: true, repairS: this.repairSNow }, Math.random);
+        this.tyreSNow = Math.max(0, ...this.plan.corners.map((c) => c.doneS));
+        this.serviceTotalS = this.plan.totalS;
         this.serviceLeftS = this.serviceTotalS;
         this.phase = "servicing";
       } else {
@@ -229,7 +285,7 @@ export class PitStopManager {
     } else {
       this.phase = this.releaseS > 0 ? "released" : "lane";
     }
-    return { telemetry: this.telemetry(spot, speedKmh, f), speeding, serviced };
+    return { telemetry: this.telemetry(spot, speedKmh, f), speeding, serviced, crewError };
   }
 
   /**
@@ -297,6 +353,9 @@ export class PitStopManager {
       compoundsUsed: [...this.compoundsUsed],
       twoDryCompoundsRequired: this.twoDryCompoundsRequired,
       twoDryCompoundsSatisfied: twoDryCompoundRuleSatisfied(this.compoundsUsed),
+      state: this.machine.state,
+      plan: this.plan ?? undefined,
+      serviceElapsedS: this.plan ? Math.round(Math.max(0, this.serviceTotalS - this.serviceLeftS) * 100) / 100 : undefined,
     };
   }
 }

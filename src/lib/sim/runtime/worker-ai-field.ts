@@ -53,6 +53,16 @@ export class WorkerAiField implements AiRace, WorkerRaceView {
   repairPlayerDamage(): void {
     if (this.race) this.link.post({ type: "race", op: "repair" });
   }
+  private sentPlayerPit: string | null = null;
+  setPlayerPitCall(call: { compound: import("@/types/f1").TireCompound } | null): void {
+    const key = call?.compound ?? null;
+    if (!this.race || key === this.sentPlayerPit) return;
+    this.sentPlayerPit = key;
+    this.link.post({ type: "race", op: "playerPit", compound: key });
+  }
+  playerCrewDone(): void {
+    if (this.race) this.link.post({ type: "race", op: "playerCrewDone" });
+  }
   private sentLockAids = true;
   private sentTwoDryCompounds = false;
   qualifying: QualifyingGridInput | undefined = undefined;
@@ -61,6 +71,8 @@ export class WorkerAiField implements AiRace, WorkerRaceView {
   seed: number | undefined = undefined;
   /** Each AI car's performance spec by driver code (the Paddock's constructors), sent with the start */
   specs: Record<string, Partial<import("../performance-spec").CarPerformanceSpec>> | undefined = undefined;
+  /** Each car's pit crew by driver code, sent with the start */
+  crews: Record<string, Partial<import("../pit/pit-crew").CrewAttributes>> | undefined = undefined;
 
   private skillLevel: number;
   private race = 0;
@@ -118,6 +130,7 @@ export class WorkerAiField implements AiRace, WorkerRaceView {
 
   startRace(standing: boolean): void {
     this.race = ++raceNumber;
+    this.sentPlayerPit = null;
     this.fieldEpoch = 0;
     this.latest = null;
     this.fieldPeers = null;
@@ -169,6 +182,7 @@ export class WorkerAiField implements AiRace, WorkerRaceView {
       seed: this.seed,
       drivers: this.drivers,
       specs: this.specs,
+      crews: this.crews,
     });
   }
 

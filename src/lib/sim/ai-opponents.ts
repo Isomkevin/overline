@@ -16,6 +16,8 @@ import { createTrackSampleBuffer, DEFAULT_TRACK_ID, planCheckFor, type BuiltTrac
 import { resolveCarToCarObbCollision, type RigidBodyCollisionCar } from '@/lib/sim/track-evolution';
 import { TrackEnvironment } from '@/lib/sim/track-environment';
 import { AI_PIT_MOVE_OVER_M, AI_PIT_TAKEOVER_BEFORE_M, AiPitRun, ownStopWanted, pitBoxIndex, plannedStopLaps, type AiPitOrder } from '@/lib/sim/pit/ai-pit';
+import { crewErrorText, sanitizeCrew, type CrewAttributes } from '@/lib/sim/pit/pit-crew';
+import type { PitState } from '@/lib/sim/pit/pit-machine';
 import { repairS } from '@/lib/sim/pit/pit-stop';
 import { AiWeatherTyres } from '@/lib/sim/pit/ai-weather-tyres';
 import type { PitLaneModel } from '@/lib/sim/pit/pit-lane';
@@ -688,6 +690,8 @@ export interface AiFieldOptions {
    * each built to its own team's spec. A car without one runs as configured
    */
   specs?: Readonly<Record<string, Partial<import('./performance-spec').CarPerformanceSpec>>>;
+  /** Each car's pit crew by driver code (pit/pit-crew.ts; the player's as 'YOU'): an average one where none is given */
+  crews?: Readonly<Record<string, Partial<CrewAttributes>>>;
 }
 
 export type { AiGridOrder, PlayerGridSlot } from '@/lib/sim/race-setup';
@@ -811,6 +815,8 @@ interface FieldCar {
   lapStartTyreWear: number;
   /** Its pit box (index into the lane's boxes) */
   pitBox: number;
+  /** Its team's pit crew (pit/pit-crew.ts); null: an average one */
+  crew: CrewAttributes | null;
   /** The driver's full name for the results (AiDriverDef.name); absent: the label */
   displayName?: string;
   /**
@@ -1381,6 +1387,7 @@ export class AiOpponentField implements AiRace {
     }
     if (!this.spectate) this.cars.push(this.makeCar('player', PLAYER_CODE, PLAYER_COLOR, player, null, 1));
     for (const car of this.cars) this.allSims.push(car.sim);
+    if (options.crews) this.setCarCrews(options.crews);
     // The AI cars' overtaking aids follow the race rules too (the player's are wired by the simulator)
     for (const car of this.cars) if (car.ai) car.ai.raceControl = this.raceControlFor(car.ai);
     this.applySkill();
@@ -1701,6 +1708,8 @@ export class AiOpponentField implements AiRace {
     ai.forEach((c, i) => (c.gridSlot = opts.aiSlots[i] ?? opts.fieldSize - ai.length + i));
     for (const car of this.cars) {
       if (car.isPlayer) {
+        if (car.pitRun) car.sim.endPitDrive?.();
+        car.pitRun = null;
         car.gridSlot = opts.hostSlot;
         car.prevS = car.sim.sMeters;
         car.clock.reset(car.sim.sMeters);
@@ -1986,6 +1995,7 @@ export class AiOpponentField implements AiRace {
       lastWallDamageMs: 0,
       pitRun: null,
       pitWant: null,
+      crew: null,
       pitLaps: [],
       pitStops: 0,
       compoundsUsed: new Set<TireCompound>([sim.tireCompound]),
@@ -2090,7 +2100,7 @@ export class AiOpponentField implements AiRace {
     this.planQueue.length = 0;
     this.cars.forEach((car) => {
       // A car mid-stop is out of the lane first: the grid places it
-      if (car.pitRun) car.ai?.endPitDrive?.();
+      if (car.pitRun) car.sim.endPitDrive?.();
       car.pitRun = null;
       car.sim.resetToStartGrid(!standing, car.gridSlot, standing ? undefined : this.cars.length, true);
       if (car.ai) {
@@ -2329,6 +2339,10 @@ export class AiOpponentField implements AiRace {
     }
     for (const car of this.cars) {
       car.contact = false;
+      if (car.isPlayer && !car.remote && (car.pitRun || this.turnPlayerIntoPits(car))) {
+        this.stepPlayerPit(car, dt);
+        continue;
+      }
       const sim = car.ai;
       if (!sim || car.removed) continue;
       if (car.pitRun || this.turnIntoPits(car)) {
@@ -4670,10 +4684,86 @@ export class AiOpponentField implements AiRace {
     // tyres sent out a car with a broken wing, and it came back in for the repair a few laps later
     if (car.pitWant.repairS <= 0 && !car.damage.pristine) car.pitWant.repairS = repairS(car.damage.overall, 0);
     const box = lane.boxes[car.pitBox] ?? null;
-    car.pitRun = new AiPitRun(lane, box, { x: sim.worldPosition.x, z: sim.worldPosition.z, speedMs: sim.vxMs }, car.pitWant, car.rng);
+    car.pitRun = new AiPitRun(lane, box, { x: sim.worldPosition.x, z: sim.worldPosition.z, speedMs: sim.vxMs }, car.pitWant, car.rng, {
+      crew: car.crew,
+      atS: this.raceTimeS,
+    });
     car.pitWant = null;
     car.learner?.interrupt();
     return true;
+  }
+
+  /**
+   * The player's car on its autopilot (engineer mode, or the autopilot key) with a stop called on the radio: the field
+   * takes it down the lane the way it takes its own cars (`setPlayerPitCall`). The page's crew does the work
+   * (pit-stop.ts sees the car stopped in its box) and says when it is done (`playerCrewDone`).
+   */
+  private turnPlayerIntoPits(car: FieldCar): boolean {
+    const lane = this.pitLane;
+    const call = this.playerPitCall;
+    if (!lane || !call || car.pitRun || this.phase !== 'racing' || car.finishTimeS !== null || car.retired) return false;
+    if (this.lapsLeft(car) < 1) return false;
+    const sim = car.sim;
+    const L = this.track.totalLengthM;
+    const past = ((((sim.sMeters - lane.entryTrackS(AI_PIT_TAKEOVER_BEFORE_M)) % L) + L) % L);
+    if (past > 40) return false;
+    const box = lane.boxes[car.pitBox] ?? null;
+    car.pitRun = new AiPitRun(lane, box, { x: sim.worldPosition.x, z: sim.worldPosition.z, speedMs: Math.abs(sim.vxMs) }, { compound: call.compound, repairS: 0 }, car.rng, {
+      crew: car.crew,
+      holdForCrew: true,
+      atS: this.raceTimeS,
+    });
+    return true;
+  }
+
+  private stepPlayerPit(car: FieldCar, dt: number): void {
+    const run = car.pitRun;
+    if (!run) return;
+    const sim = car.sim;
+    const r = run.step(dt, this.pitExitClear(car));
+    const p = r.pose;
+    sim.driveInPitLane?.(p.x, p.z, p.yawRad, p.speedMs, p.laneM, p.offsetM);
+    if (r.serviced) {
+      this.playerPitCall = null;
+      this.playerCrewFinished = false;
+    }
+    if (!r.serviced && run.phase === 'service' && this.playerCrewFinished) run.crewDone();
+    if (r.release) {
+      car.pitRun = null;
+      sim.leavePitLane?.(p.x, p.z, p.yawRad, p.speedMs);
+    }
+  }
+
+  /** A stop called on the radio for the player's car while the autopilot drives it (null: called off, or none) */
+  private playerPitCall: { compound: TireCompound } | null = null;
+  private playerCrewFinished = false;
+
+  public setPlayerPitCall(call: { compound: TireCompound } | null): void {
+    // Once in the lane the call stands: the stop goes through to the exit
+    if (!call && this.cars.some((c) => c.isPlayer && c.pitRun)) return;
+    this.playerPitCall = call;
+  }
+
+  /** The page's crew finished with the player's car (pit-stop.ts): the field lets it go */
+  public playerCrewDone(): void {
+    if (this.cars.some((c) => c.isPlayer && c.pitRun?.phase === 'service')) this.playerCrewFinished = true;
+  }
+
+  /** Each car's pit crew by driver code (pit/pit-crew.ts; the player's as 'YOU'); null: average crews */
+  public setCarCrews(crews: Readonly<Record<string, Partial<CrewAttributes>>> | null): void {
+    for (const car of this.cars) {
+      const c = crews?.[car.code] ?? (car.isPlayer ? crews?.['YOU'] : undefined);
+      car.crew = c ? sanitizeCrew(c) : null;
+    }
+  }
+
+  /** A stop where a job went wrong goes out on race control's feed; an unsafe release is five seconds */
+  private crewCall(car: FieldCar, run: AiPitRun): void {
+    const e = run.plan?.error;
+    if (!e) return;
+    const text = `${this.labelOf(car.code)}: ${crewErrorText(e)}`;
+    if (e.kind === 'unsafe-release') this.raceControl.penalise(this.raceTimeS, car.code, 5, 'unsafe_release', text, false);
+    else this.raceControl.announce(this.raceTimeS, 'info', 'Slow stop', text);
   }
 
   /** No car close behind at the lane's rejoin point: a car leaving the pits may go */
@@ -4707,6 +4797,7 @@ export class AiOpponentField implements AiRace {
       }
       car.pitStops++;
       car.compoundsUsed.add(run.order.compound);
+      this.crewCall(car, run);
       // A stop for the weather counts as one of the race's required stops: the next planned one is not made
       if (run.order.weather) car.pitLaps.shift();
       this.weatherTyres.noteStop(car.code, this.raceTimeS, car.clock.lapsDone, run.order.compound);
@@ -4971,7 +5062,7 @@ export class AiOpponentField implements AiRace {
       if (car.pitRun) {
         if (car.pitRun.phase !== "out") car.pitWant = car.pitRun.order;
         car.pitRun = null;
-        car.ai?.endPitDrive?.();
+        car.sim.endPitDrive?.();
       }
       if (car.ai && !car.removed && p) {
         const target = { x: p.x, z: p.z, yawRad: p.yawRad, speedMs: Math.max(0, p.speedMs), s: p.s, pitLane: p.pitLane === true };
@@ -5269,8 +5360,14 @@ export class AiOpponentField implements AiRace {
           // The crew's clock while it stands in its box (the towers' live pit clock, the pit stop's card)
           pitBox:
             c.pitRun?.phase === 'service'
-              ? { elapsedS: Math.round((c.pitRun.serviceTotalS - c.pitRun.serviceLeftS) * 100) / 100, totalS: c.pitRun.serviceTotalS }
+              ? {
+                  elapsedS: Math.round((c.pitRun.serviceTotalS - c.pitRun.serviceLeftS) * 100) / 100,
+                  totalS: c.pitRun.serviceTotalS,
+                  box: c.pitBox,
+                  plan: c.pitRun.plan ?? undefined,
+                }
               : undefined,
+          pitState: (c.pitRun?.machine.state ?? (c.pitWant || (c.isPlayer && this.playerPitCall) ? 'called' : undefined)) as PitState | undefined,
         };
       }),
       // polish:B each row's place on the grid (classify keeps the order it is given)

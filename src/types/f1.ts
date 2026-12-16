@@ -328,7 +328,15 @@ export interface RaceStandingEntry {
   /** Pit stops made this race (an AI car's by the field; the player's by the page's crew, `withPlayerPit`) */
   pitStops?: number;
   /** Stopped in its pit box while the crew works: seconds so far, and the stop's whole length (s) */
-  pitBox?: { elapsedS: number; totalS: number };
+  pitBox?: {
+    elapsedS: number;
+    totalS: number;
+    /** Its box (index into the lane's boxes) and the crew's plan for the stop (pit/pit-crew.ts): what its crew's figures act out */
+    box?: number;
+    plan?: import("@/lib/sim/pit/pit-crew").ServicePlan;
+  };
+  /** Where its pit stop stands (pit/pit-machine.ts), when it has one under way or called */
+  pitState?: import("@/lib/sim/pit/pit-machine").PitState;
   /** The highest speed reached so far this race (km/h): public timing's speed trap (an AI field's race) */
   speedTrapKmh?: number;
   /** The vehicle model the car drives (`VehicleModelId`), where the race knows it: the HUD's picture and name of it */
@@ -817,6 +825,11 @@ export interface PitTelemetry {
   twoDryCompoundsRequired?: boolean;
   /** True when at least two distinct dry compounds (or any wet/inter tyre) have been run */
   twoDryCompoundsSatisfied?: boolean;
+  /** Where the stop stands (pit/pit-machine.ts) */
+  state?: import("@/lib/sim/pit/pit-machine").PitState;
+  /** The crew's plan for the stop under way (pit/pit-crew.ts) and seconds since the car stopped */
+  plan?: import("@/lib/sim/pit/pit-crew").ServicePlan;
+  serviceElapsedS?: number;
 }
 
 /** Why an excursion counted against the driver */

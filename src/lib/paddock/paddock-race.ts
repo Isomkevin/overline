@@ -17,7 +17,7 @@
 import type { DamageLevel } from "@/lib/sim/car-damage";
 import { loadCareerSave } from "@/lib/career/career-state";
 import { combineSpecs, NEUTRAL_SPEC, type CarPerformanceSpec } from "@/lib/sim/performance-spec";
-import { loadTech, specsForRound, type GridInfo } from "./tech/store";
+import { crewsForRound, loadTech, specsForRound, type GridInfo } from "./tech/store";
 import { bookNow } from "./tech/world";
 import { compliance } from "./tech/scrutineering";
 import { partById } from "./tech/parts";
@@ -52,6 +52,10 @@ export interface PaddockBrief {
   specsById: Record<string, CarPerformanceSpec>;
   /** The same by the code each rival races under, set by the career round that knows the codes */
   specs?: Record<string, CarPerformanceSpec>;
+  /** The pit crews (sim/pit/pit-crew.ts): the player's team's, each rival's by id, and by race code once the round knows them */
+  playerCrew?: import("@/lib/sim/pit/pit-crew").CrewAttributes;
+  crewsById?: Record<string, import("@/lib/sim/pit/pit-crew").CrewAttributes>;
+  crews?: Record<string, import("@/lib/sim/pit/pit-crew").CrewAttributes>;
   /** The Factory's parts on the car, and the grey areas among them, for the briefing */
   parts: { name: string; grey: boolean }[];
   /** Engineer mode: the AI driver has the car from the lights; the player watches and calls the pit wall */
@@ -126,6 +130,7 @@ export function paddockBrief(trackId: string, careerId = activeCareerId(), grid?
   const plan = s?.plans.find((p) => p.trackId === trackId)?.text ?? null;
   const { spec, damageSteps } = devEffect(dev);
   const tech = world ? specsForRound(world) : null;
+  const crews = world ? crewsForRound(world) : null;
   const me = world?.teams.find((t) => t.player);
   const book = world ? bookNow(world) : null;
   return {
@@ -138,6 +143,8 @@ export function paddockBrief(trackId: string, careerId = activeCareerId(), grid?
     budgetK: s?.budgetK ?? 0,
     playerSpec: tech ? combineSpecs(tech.playerSpec, spec) : spec,
     specsById: tech?.specsById ?? {},
+    playerCrew: crews?.playerCrew,
+    crewsById: crews?.crewsById,
     parts: (me?.fitted ?? []).map((id) => partById(id)).filter((p) => !!p).map((p) => ({ name: p!.name, grey: compliance(book!, p!).status === "grey" })),
     engineerMode: s?.engineerMode === true,
   };
