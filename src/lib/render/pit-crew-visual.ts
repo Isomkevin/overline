@@ -382,17 +382,28 @@ export function createPitCrewVisual(): PitCrewVisual {
     const speed = Math.hypot(dx, dz) / Math.max(1e-3, dt);
     mixPose(pose, pose, 0, target);
     if (speed > 0.25 && (pose === POSES.stand || pose === POSES.carry || pose === POSES.ready)) {
-      p.stride += speed * dt * 5.2;
-      const s = Math.sin(p.stride) * Math.min(0.55, speed * 0.3);
-      target.lHip += s;
-      target.rHip -= s;
-      target.lKnee += Math.max(0, -s) * 1.2 + 0.1;
-      target.rKnee += Math.max(0, s) * 1.2 + 0.1;
-      if (pose === POSES.stand) {
-        target.lArm -= s * 0.6;
-        target.rArm += s * 0.6;
+      // a walk (a run past 3 m/s): the stride lengthens with speed so the feet keep pace with the ground, the knee bends
+      // as a leg swings through and straightens to take the weight, the arms swing against the legs, the shoulders
+      // turn against the hips, the body rises over each stance leg and dips at each step
+      const run = Math.min(1, Math.max(0, (speed - 2.2) / 2));
+      const strideLen = 1.25 + run * 0.9;
+      p.stride += ((speed * dt) / strideLen) * Math.PI * 2;
+      const a = Math.min(0.5, 0.18 + speed * 0.12) * (1 + run * 0.25);
+      const ph = p.stride;
+      const swingL = Math.sin(ph), swingR = Math.sin(ph + Math.PI);
+      target.lHip += swingL * a;
+      target.rHip += swingR * a;
+      target.lKnee += Math.max(0, Math.sin(ph + 1.25)) * (0.75 + run * 0.7) + 0.06;
+      target.rKnee += Math.max(0, Math.sin(ph + Math.PI + 1.25)) * (0.75 + run * 0.7) + 0.06;
+      if (pose !== POSES.carry) {
+        target.lArm -= swingL * a * 0.85;
+        target.rArm -= swingR * a * 0.85;
+        target.lElbow += 0.15 + run * 0.9;
+        target.rElbow += 0.15 + run * 0.9;
       }
-      target.hipH = groundedHipH(target) - Math.abs(s) * 0.02;
+      target.twist += Math.sin(ph) * 0.07 * (1 + run);
+      target.lean += 0.05 + run * 0.18;
+      target.hipH = groundedHipH(target) + Math.abs(Math.cos(ph)) * 0.025 - 0.02;
     }
     alive(crew, p, pose, t, speed, dt);
     if (snap) {
@@ -442,8 +453,18 @@ export function createPitCrewVisual(): PitCrewVisual {
       const want = Math.atan2(look[0] - p.x, look[1] - p.z);
       let d = ((want - p.face + Math.PI) % (2 * Math.PI)) - Math.PI;
       if (d < -Math.PI) d += 2 * Math.PI;
-      target.twist += Math.max(-0.75, Math.min(0.75, d * 0.55));
+      // the eyes lead: the head turns most of the way, the shoulders follow a little
+      const turn = Math.max(-1.6, Math.min(1.6, d));
+      target.twist += turn * 0.3;
+      target.look += Math.max(-1.05, Math.min(1.05, turn * 0.7));
       target.nod -= 0.08;
+    } else if (idle) {
+      // waiting with nothing to watch: a glance aside now and then, held, then back
+      const g = Math.sin(L * 0.23 + sd.phase * 3);
+      target.look += g > 0.75 ? (g - 0.75) * 3.2 * Math.sign(Math.sin(L * 0.07 + sd.phase)) : 0;
+    } else {
+      // at work: eyes on the job, a small settle of the head with the effort
+      target.look += Math.sin(L * 2.1) * 0.03;
     }
     if (!plan) return;
     // the wheel gun at work: a fast rattle in the arms and shoulders while the nut spins, a jolt as it lets go or bites
