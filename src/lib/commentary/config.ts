@@ -6,6 +6,7 @@
  * configuration, docs/commentary-cloud-contract.md): `CommentaryRemoteConfig` is the part that may be.
  */
 import type { CommentaryEventKind, PlayerRole } from "./types";
+import { DEFAULT_VOICE, type VoiceSettings } from "./voices/voice-settings";
 
 export type CommentaryPreset = "fullBroadcast" | "driverFocus" | "engineerFocus" | "minimal" | "off" | "custom";
 
@@ -32,6 +33,8 @@ export interface CommentarySettings {
   language: "en";
   /** Captions on screen for every line */
   captions: boolean;
+  /** The voices (voices/natural.ts): Kokoro on this computer by default, a local speech server, Overline Cloud, or the browser's */
+  voice: VoiceSettings;
 }
 
 export const DEFAULT_COMMENTARY: CommentarySettings = {
@@ -47,6 +50,7 @@ export const DEFAULT_COMMENTARY: CommentarySettings = {
   news: false,
   language: "en",
   captions: true,
+  voice: DEFAULT_VOICE,
 };
 
 /** The presets: what each sets (the player may change any part after, which makes it "custom") */
@@ -99,6 +103,7 @@ export function sanitizeCommentary(v: unknown): CommentarySettings {
     news: b(o.news, d.news),
     language: "en",
     captions: b(o.captions, d.captions),
+    voice: sanitizeVoice(o.voice),
   };
 }
 
@@ -140,7 +145,9 @@ export function pacing(role: PlayerRole, s: CommentarySettings): { gapS: number;
   const base = role === "driver" ? { gapS: 22, minImportance: 0.45, fieldWeight: 0.55 } : role === "engineer" ? { gapS: 10, minImportance: 0.25, fieldWeight: 1 } : { gapS: 7, minImportance: 0.18, fieldWeight: 1 };
   const f = [1.7, 1, 0.65][s.frequency];
   const imp = [0.15, 0, -0.08][s.frequency];
-  return { gapS: base.gapS * f, minImportance: Math.max(0.05, base.minImportance + imp), fieldWeight: base.fieldWeight, maxQueue: role === "driver" ? 2 : 3 };
+  // a driver who asked for a busy booth hears more of the field too
+  const fieldWeight = role === "driver" ? [0.45, 0.55, 0.85][s.frequency] : base.fieldWeight;
+  return { gapS: base.gapS * f, minImportance: Math.max(0.05, base.minImportance + imp), fieldWeight, maxQueue: role === "driver" ? 2 : 3 };
 }
 
 /**
@@ -158,4 +165,15 @@ export interface CommentaryRemoteConfig {
   minAiIntervalS?: number;
   /** The AI's latency budget (ms): past it, the library's line is said */
   aiBudgetMs?: number;
+}
+
+function sanitizeVoice(v: unknown): VoiceSettings {
+  const o = (v && typeof v === "object" ? v : {}) as Partial<VoiceSettings>;
+  const id = (x: unknown, d: string) => (typeof x === "string" && /^[a-z]{2}_[a-z]{2,16}$|^[\w.-]{1,48}$/i.test(x) ? x : d);
+  return {
+    engine: (["kokoro", "server", "cloud", "browser"] as const).includes(o.engine as VoiceSettings["engine"]) ? (o.engine as VoiceSettings["engine"]) : DEFAULT_VOICE.engine,
+    serverUrl: typeof o.serverUrl === "string" && /^https?:\/\//.test(o.serverUrl) ? o.serverUrl.slice(0, 200) : DEFAULT_VOICE.serverUrl,
+    lead: id(o.lead, DEFAULT_VOICE.lead),
+    analyst: id(o.analyst, DEFAULT_VOICE.analyst),
+  };
 }

@@ -22,6 +22,8 @@ export class DeterministicEngine {
   private used = new Map<string, number>();
   private said = 0;
   private storyAt = new Map<string, number>();
+  /** Every line's text said this race: never the same words twice */
+  private saidTexts = new Set<string>();
   private rng: () => number;
 
   constructor(seed = 1) {
@@ -60,6 +62,7 @@ export class DeterministicEngine {
   }
 
   private line(t: LineTemplate, text: string, e: CommentaryEvent, o: DeterministicOptions): CommentaryLine {
+    this.saidTexts.add(text);
     const speaker = o.commentators === 1 ? "lead" : t.speaker;
     // the analyst's lines are colour: a big moment may cut across them
     return { speaker, text, tone: toneFor(t.tone, o.intensity, e), eventId: e.id, staleAtMs: e.staleAtMs, source: "library", urgency: e.serious ? 1 : t.speaker === "analyst" ? 3 : e.importance >= 0.7 ? 2 : 3 };
@@ -76,7 +79,10 @@ export class DeterministicEngine {
     );
     // a line written for this case (it has a condition) is better than a general one
     const fitted = pool.filter((t) => t.when);
-    const candidates = (fitted.length && this.rng() < 0.8 ? fitted : pool).map((t) => ({ t, text: fill(t, e, s) })).filter((x): x is { t: LineTemplate; text: string } => !!x.text);
+    const fresh = (xs: LineTemplate[]) => xs.map((t) => ({ t, text: fill(t, e, s) })).filter((x): x is { t: LineTemplate; text: string } => !!x.text && !this.saidTexts.has(x.text));
+    // a line written for this case first; if all of those have been said in these words, the general ones
+    let candidates = fitted.length && this.rng() < 0.8 ? fresh(fitted) : [];
+    if (!candidates.length) candidates = fresh(pool);
     const best = this.choose(candidates.map((c) => c.t));
     return best ? (candidates.find((c) => c.t === best) ?? null) : null;
   }
@@ -85,7 +91,7 @@ export class DeterministicEngine {
     const pool = LIBRARY.filter((t) => t.kind === `story:${story.kind}` && !(t.wit && (e.serious || o.intensity === 0)) && (t.technical === undefined || t.technical <= o.technical));
     const ev: CommentaryEvent = { ...e, drivers: story.drivers.map((c) => s.drivers[c]?.ref ?? { code: c, name: c, short: c, player: false }) };
     const extra: Record<string, string | number> = { ...story.facts };
-    const candidates = pool.map((t) => ({ t, text: fill(t, ev, s, extra) })).filter((x): x is { t: LineTemplate; text: string } => !!x.text);
+    const candidates = pool.map((t) => ({ t, text: fill(t, ev, s, extra) })).filter((x): x is { t: LineTemplate; text: string } => !!x.text && !this.saidTexts.has(x.text));
     const best = this.choose(candidates.map((c) => c.t));
     if (!best) return null;
     this.storyAt.set(`${story.kind}:${story.key}`, s.lap);
@@ -107,9 +113,13 @@ export class DeterministicEngine {
   }
 
   /** The least recently used of the candidates; a random one among those never used */
-  private choose(ts: LineTemplate[]): LineTemplate | null {
+  private choose(tsIn: LineTemplate[]): LineTemplate | null {
+    let ts = tsIn;
     if (!ts.length) return null;
     const age = (t: LineTemplate) => this.said - (this.used.get(t.id) ?? -1000);
+    // not a template used in the last eight lines, where another will do
+    const rested = ts.filter((t) => age(t) > 8);
+    if (rested.length) ts = rested;
     const max = Math.max(...ts.map(age));
     const oldest = ts.filter((t) => age(t) === max);
     const t = oldest[Math.floor(this.rng() * oldest.length)];

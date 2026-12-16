@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useRef, useState } from "react";
+import { KOKORO_VOICES, type VoiceSettings } from "@/lib/commentary/voices/voice-settings";
 import { applyPreset, PRESET_LABEL, type CommentaryPreset, type CommentarySettings } from "@/lib/commentary/config";
 import { SettingsCard } from "./fields";
 import { useSettingsEnv } from "./env";
@@ -38,6 +39,32 @@ export function CommentaryCard() {
     ["weather", "Weather"],
   ];
   const aiReady = ai.provider !== "off";
+  const voice = c.voice;
+  const setVoice = (patch: Partial<VoiceSettings>) => set({ voice: { ...voice, ...patch } }, true);
+  // the preview: the booth's two voices on the chosen engine, made here (the model loads on first use)
+  const preview = useRef<{ say: (v: VoiceSettings) => Promise<string> } | null>(null);
+  const [heard, setHeard] = useState("");
+  const listen = async () => {
+    setHeard("Making the voices… (the first time, Kokoro downloads about 90 MB)");
+    if (!preview.current) {
+      const { engineFor, NaturalVoice } = await import("@/lib/commentary/voices/natural");
+      const engines = engineFor();
+      preview.current = {
+        say: (v) =>
+          new Promise((done) => {
+            const nv = new NaturalVoice(() => engines(v) ?? { id: "browser", status: "failed", progress: 0, warm() {}, synth: () => Promise.reject(new Error("browser")) }, () => v, 60000);
+            const mk = (speaker: "lead" | "analyst", text: string) => ({ speaker, text, tone: speaker === "lead" ? ("excited" as const) : ("measured" as const), eventId: "preview", staleAtMs: Infinity, source: "library" as const, urgency: 2 as const });
+            const a = mk("lead", "Lights out and away we go! A clean start from the front.");
+            const b = mk("analyst", "Track position will be gold today, Nia. Watch the first stops.");
+            nv.prepare(a);
+            nv.prepare(b);
+            const t0 = performance.now();
+            nv.speak(a, c.volume, () => nv.speak(b, c.volume, () => done(`Played in ${v.engine === "browser" ? "the browser's voice" : v.engine} (${Math.round((performance.now() - t0) / 100) / 10} s)`)));
+          }),
+      };
+    }
+    setHeard(await preview.current.say(voice));
+  };
   return (
     <SettingsCard
       title="Race commentary"
@@ -68,7 +95,7 @@ export function CommentaryCard() {
         {c.enabled && (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="w-40 text-white/70">Voices</span>
+              <span className="w-40 text-white/70">Booth</span>
               <button type="button" className={chip(c.commentators === 1)} onClick={() => set({ commentators: 1 })}>
                 One commentator
               </button>
@@ -92,6 +119,58 @@ export function CommentaryCard() {
                 </button>
               ))}
             </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-40 text-white/70">Voices</span>
+              {(
+                [
+                  ["kokoro", "Kokoro (on this computer)"],
+                  ["server", "Local speech server"],
+                  ["cloud", "Overline Cloud"],
+                  ["browser", "Browser (basic)"],
+                ] as const
+              ).map(([id, label]) => (
+                <button key={id} type="button" className={chip(voice.engine === id)} aria-pressed={voice.engine === id} onClick={() => setVoice({ engine: id })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {voice.engine === "server" && (
+              <label className="flex items-center gap-2">
+                <span className="w-40 text-white/70">Server address</span>
+                <input
+                  className="w-72 rounded border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white outline-none focus:border-lc-volt"
+                  value={voice.serverUrl}
+                  onChange={(e) => setVoice({ serverUrl: e.target.value })}
+                  aria-label="Speech server address"
+                />
+                <span className="text-white/50">OpenAI-compatible /v1/audio/speech (Kokoro-FastAPI and others)</span>
+              </label>
+            )}
+            {voice.engine !== "browser" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="w-40 text-white/70">Nia / Theo</span>
+                {(["lead", "analyst"] as const).map((sp) => (
+                  <select
+                    key={sp}
+                    className="rounded border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white"
+                    value={voice[sp]}
+                    onChange={(e) => setVoice({ [sp]: e.target.value } as Partial<VoiceSettings>)}
+                    aria-label={sp === "lead" ? "Nia's voice" : "Theo's voice"}
+                  >
+                    {KOKORO_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                    {!KOKORO_VOICES.some((v) => v.id === voice[sp]) && <option value={voice[sp]}>{voice[sp]}</option>}
+                  </select>
+                ))}
+                <button type="button" className={chip(false)} onClick={() => void listen()}>
+                  Listen
+                </button>
+                {heard && <span className="text-white/55">{heard}</span>}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-40 text-white/70">AI commentary</span>
               <button type="button" className={chip(c.ai)} aria-pressed={c.ai} onClick={() => set({ ai: !c.ai }, true)}>

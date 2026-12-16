@@ -275,7 +275,10 @@ without AI, offline and off, and holds for the engineer's radio.
 | Generated circuits | Environment 3→4, gameplay 6→7, polish 4→5 | Flow gate, landscapes |
 | Paddock management | Gameplay 6→7, integration 6→8 | One budget, plan executed, pit-wall decisions |
 | Broadcast and cameras | Polish 5→6 | Commentary, pit shots |
-| Race commentary (new) | Gameplay 7, simulation 8, UX 7, integration 8, performance 8, polish 6 | Voices are the browser's |
+| Race commentary (new) | Gameplay 7, simulation 8, UX 7, integration 8, performance 8, polish 6→7, audio 5→7 | Kokoro voices on the player's computer, a speech server or the cloud; no repeated words; swaps called as swaps |
 
 Nothing passes the release gate yet. The weakest dimensions are still the people's animation, the generated circuits'
-environments and the commentary's voice quality.
+environments, and the commentary's voices on machines without a GPU.
+
+Backlog noted: commentary and the engineer are English only. Other languages need their own line library, voices and
+name pronunciation, not a translation.

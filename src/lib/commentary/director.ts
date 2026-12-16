@@ -160,6 +160,11 @@ export class CommentaryDirector {
     const subj = e.drivers.map((x) => x.code).join("-");
     const subjAt = subj ? this.lastSubject.get(`${e.kind}:${subj}`) : undefined;
     if (subjAt !== undefined && this.now - subjAt < SUBJECT_COOLDOWN_MS) return false;
+    // two cars swapping back and forth: not every swap, unless it is for the lead
+    if ((e.kind === "overtake" || e.kind === "newLeader") && e.drivers.length >= 2 && e.importance < 0.95) {
+      const pairAt = this.lastSubject.get(`pass:${[e.drivers[0].code, e.drivers[1].code].sort().join("-")}`);
+      if (pairAt !== undefined && this.now - pairAt < 20_000) return false;
+    }
     return true;
   }
 
@@ -309,6 +314,9 @@ export class CommentaryDirector {
     this.lastKind.set(e.kind, this.now);
     const subj = e.drivers.map((x) => x.code).join("-");
     if (subj) this.lastSubject.set(`${e.kind}:${subj}`, this.now);
+    if ((e.kind === "overtake" || e.kind === "newLeader") && e.drivers.length >= 2) this.lastSubject.set(`pass:${[e.drivers[0].code, e.drivers[1].code].sort().join("-")}`, this.now);
+    // every line of the exchange made ahead: the analyst's is synthesised while the lead speaks
+    for (const l of lines) this.d.voice.prepare?.(l);
     this.current = { line: lines[0], rest: lines.slice(1), event: e };
     this.say();
   }

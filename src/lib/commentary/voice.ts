@@ -64,6 +64,8 @@ export class VoiceArbiter {
 }
 
 export interface VoiceOutput {
+  /** Makes a line ready ahead of saying it (a neural voice synthesises it meanwhile); optional */
+  prepare?(line: CommentaryLine): void;
   /** Speaks a line; `onEnd(fraction)` with how much of it was said (1: all of it) */
   speak(line: CommentaryLine, volume: number, onEnd: (said: number) => void): void;
   /** Stops at once (the line ends with what it had said) */

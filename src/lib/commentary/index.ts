@@ -22,7 +22,8 @@ import { CommentaryDirector } from "./director";
 import type { RaceFrame } from "./detector";
 import { NewsCache, type NewsProvider } from "./news";
 import type { PlayerRole } from "./types";
-import { SpeechVoice, VoiceArbiter, type VoiceOutput } from "./voice";
+import { VoiceArbiter, type VoiceOutput } from "./voice";
+import { engineFor, NaturalVoice } from "./voices/natural";
 
 export interface CommentaryOptions {
   container: HTMLElement | null;
@@ -49,7 +50,7 @@ export interface Commentary {
 
 export function createCommentary(o: CommentaryOptions): Commentary {
   const arbiter = o.arbiter ?? new VoiceArbiter();
-  const voice = o.voice ?? new SpeechVoice();
+  const voice = o.voice ?? chosenVoice(o.settings);
   const captions = o.container && typeof document !== "undefined" ? new CommentaryCaptions(o.container) : null;
   const news = new NewsCache(o.news ?? null);
   const own = engineerAiProvider(o.engineerAi);
@@ -78,6 +79,39 @@ export function createCommentary(o: CommentaryOptions): Commentary {
       director.silence();
       captions?.dispose();
     },
+  };
+}
+
+/**
+ * The voice the player chose, switched live: a neural engine (Kokoro, a local server, Overline Cloud) through
+ * `NaturalVoice`, or the browser's. The chosen engine starts loading as soon as the booth is made, so the model is
+ * ready (or on its way) before the first line
+ */
+function chosenVoice(settings: () => CommentarySettings): VoiceOutput {
+  const engines = engineFor();
+  const natural = new NaturalVoice(
+    () => engines(settings().voice) ?? { id: "browser", status: "failed", progress: 0, warm() {}, synth: () => Promise.reject(new Error("browser")) },
+    () => settings().voice
+  );
+  const browser = natural.fallback;
+  const neural = () => settings().voice.engine !== "browser";
+  if (settings().enabled && neural()) engines(settings().voice)?.warm();
+  return {
+    get available() {
+      return true;
+    },
+    get speaking() {
+      return natural.speaking || browser.speaking;
+    },
+    prepare: (l) => {
+      if (neural()) natural.prepare(l);
+    },
+    speak: (l, v, end) => (neural() ? natural.speak(l, v, end) : browser.speak(l, v, end)),
+    stop: () => {
+      natural.stop();
+      browser.stop();
+    },
+    duck: (on) => (neural() ? natural.duck(on) : browser.duck(on)),
   };
 }
 

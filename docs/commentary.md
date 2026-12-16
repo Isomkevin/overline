@@ -190,6 +190,29 @@ The priorities are configurable (`VoiceArbiter.priority`).
 before the engineer speaks, and the channel closes when the engineer has nothing left to say. Commentary never delays
 the engineer.
 
+## 6a. Voices
+
+The booth speaks through `NaturalVoice` (`src/lib/commentary/voices/`). The player picks the engine in Settings →
+Audio → Commentary → Voice engine.
+
+| Engine | Where it runs | Notes |
+|---|---|---|
+| **Kokoro** (default) | In the browser, on the player's computer, in a Web Worker | Kokoro-82M (Apache-2.0) through `kokoro-js` and transformers.js. WebGPU (fp32) where the browser has it, otherwise WASM (q8, about 92 MB, downloaded once from Hugging Face and cached). No account, nothing leaves the computer. |
+| **Local speech server** | Any OpenAI-compatible `/v1/audio/speech` server the player runs (Kokoro-FastAPI on `http://localhost:8880` by default) | For slow machines: a server on a GPU, or on another computer on the network. |
+| **Overline Cloud** | `POST /v1/audio/speech` on the player's Overline Cloud connection | See the cloud contract, section 3a. |
+| **Browser (basic)** | The operating system's speech | The old path. Also the fallback for every line the others can't make in time. |
+
+- **Voices:** Nia defaults to `bf_emma`, Theo to `bm_george`. Each can be changed, with a Listen button.
+- **Timing:** a line is made when it is chosen (`prepare`), so it is usually ready by the time it is due. If it isn't
+  ready within 6.5 s, that line goes to the browser's voice. After three misses in a row the engine rests and the
+  browser voice carries the race; a ready line wakes it again.
+- **Sound:** high-pass at 85 Hz, a small presence lift at 3.2 kHz, and a compressor, so the booth sits above the
+  engine noise. Ducking under the engineer is a volume ramp to 22%, as with `ClipVoice`.
+- **Speed:** a 5-second line takes about 3.5 s to make on a laptop CPU with WASM, and well under a second with WebGPU.
+  A software-only GPU (as in our test machines) is too slow: there the fallback carries most lines.
+- **Licences:** Kokoro-82M is Apache-2.0. Its phonemiser uses espeak-ng (GPL-3.0), which the AGPL-3.0 game can ship.
+- **The demo video** was voiced with the same model and voices, made offline from the lines the race chose.
+
 ## 7. AI
 
 - **Provider interface:** `CommentaryAiProvider { id, available(), generate(req, signal) }`. There are three:
@@ -272,8 +295,10 @@ a fastest lap, the final lap and the flag. The engineer's radio cuts in on the b
 
 ## 11. Known limits and next steps
 
-- Spoken in English only, through browser speech synthesis: quality depends on the operating system's voices.
-  `ClipVoice` is ready for a cloud voice provider.
+- **English only.** The library, the AI prompts and the voices are English. Other languages are on the backlog:
+  they need their own library (not a translation of this one), Kokoro voices or another model per language, and
+  name pronunciation per language.
+- Kokoro is too slow on machines without a real GPU or a fast CPU; there the browser voice carries most lines.
 - No spectator or replay mode switches the spectator role on yet.
 - Team names reach the booth only where the race carries them. A career round names drivers; quick races use codes.
 - The championship context field is defined, but the race does not fill it yet.

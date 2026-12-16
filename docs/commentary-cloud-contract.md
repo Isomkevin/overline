@@ -116,6 +116,16 @@ engineer, and falls back to browser speech when a clip is missing or fails.
 - The server should answer within 1.5 s at p50 and 2.5 s at p95.
 - A late answer is discarded by the game, so the server need not cancel anything.
 
+## 3a. Speech: `POST /v1/audio/speech`
+
+OpenAI-compatible, so the same client works with a local Kokoro-FastAPI server.
+
+Request: `{ "model": "kokoro", "input": "<line, under 400 characters>", "voice": "bf_emma", "speed": 1.05, "response_format": "wav" }`
+
+Response: `audio/wav`, mono, 24 kHz or more. Anything over 6.5 s to the first byte is too late: the game uses the browser
+voice for that line. The voice ids are Kokoro's (`bf_emma`, `bm_george`, …); a server that doesn't know one should use
+its nearest voice rather than fail.
+
 ## 4. News: `GET /v1/news/motorsport?since=<ISO>&limit=20`
 
 Response: `NewsItem[]` from `news.ts`.
@@ -156,7 +166,7 @@ offers at most one item per quiet spell, each item used once a race.
 | Lines fail the check | Those lines are dropped, and the library line is said if none is left. Counted in `aiRejectedLines`. |
 | Config fetch fails | Built-in defaults (section 2). |
 | News fetch fails | No news. Retried in an hour. |
-| Audio clip fails | Browser speech for that line. |
+| Audio clip or speech fails | Browser speech for that line. Three in a row: the browser voice until a line works again. |
 
 ## 7. Versioning
 

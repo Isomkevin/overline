@@ -64,6 +64,8 @@ export class CommentaryDetector {
   private n = 0;
   /** A stop that may have been undercut: the car that stopped first, the car that stopped after, until when to look */
   private undercuts: { a: string; b: string; untilMs: number }[] = [];
+  /** Passes between each pair so far (key: the two codes sorted) */
+  private pairPasses = new Map<string, number>();
 
   reset(): void {
     this.cars.clear();
@@ -76,6 +78,7 @@ export class CommentaryDetector {
     this.vsc = this.wet = this.halfway = this.finalLap = this.winner = this.finished = this.startCalled = false;
     this.lastEventMs = 0;
     this.undercuts = [];
+    this.pairPasses.clear();
   }
 
   /** The race's drivers as the commentary names them */
@@ -301,8 +304,11 @@ export class CommentaryDetector {
       const together = c?.pair && c.pair.ahead === p.passed ? Math.max(0, lap - c.pair.sinceLap) : 0;
       const gained = (before.indexOf(p.passer) - after.indexOf(p.passer)) | 0;
       const lead = p.to === 1;
+      const pk = [p.passer, p.passed].sort().join("-");
+      const swaps = this.pairPasses.get(pk) ?? 0;
+      this.pairPasses.set(pk, swaps + 1);
       const imp = lead ? 1 : p.to <= 3 ? 0.8 : p.to <= 6 ? 0.6 : p.to <= 10 ? 0.45 : 0.3;
-      ev(lead ? "newLeader" : "overtake", imp, [p.passer, p.passed], { position: p.to, lapsTogether: together || undefined, places: gained > 1 ? gained : undefined, gapS: entry(p.passer)?.intervalS }, 9_000);
+      ev(lead ? "newLeader" : "overtake", imp, [p.passer, p.passed], { position: p.to, lapsTogether: together || undefined, places: gained > 1 ? gained : undefined, gapS: entry(p.passer)?.intervalS, swaps: swaps || undefined }, 9_000);
       if (c) c.pair = null;
     }
   }

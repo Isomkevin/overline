@@ -354,6 +354,7 @@ import type { PitBox } from "@/lib/sim/pit/pit-lane";
 import { createPitCrewVisual, crewColourFor, type PitCrewEntry } from "@/lib/render/pit-crew-visual";
 import { logRaceStop } from "@/lib/paddock/pit-log";
 import { createCommentary } from "@/lib/commentary";
+import { applyPreset as applyCommentaryPreset } from "@/lib/commentary/config";
 import { PitStopSounds } from "@/lib/audio/pit-stop-sounds";
 import { PitCameraDirector } from "@/lib/render/pit-camera";
 import { PaddockRaceLink } from "@/lib/paddock/paddock-race-link";
@@ -5679,9 +5680,11 @@ export class DriveSession {
     const engineerVoice = new EngineerVoice();
     // The race commentary (lib/commentary): the booth follows the race from its status; the engineer's radio, and the
     // player talking on it, come first (the booth waits or stops for them). Off, or its AI away, the race is the same
+    const commentaryUrlPreset = /[?&]commentary=broadcast\b/.test(window.location.search) ? ("fullBroadcast" as const) : null;
     const commentary = createCommentary({
       container,
-      settings: () => settings.audio.commentary,
+      // `?commentary=broadcast`: the full broadcast preset for this session (demos, recordings), the player's otherwise
+      settings: () => (commentaryUrlPreset ? applyCommentaryPreset(settings.audio.commentary, commentaryUrlPreset) : settings.audio.commentary),
       // on the pit wall when the AI driver has the car (engineer mode, the autopilot); else driving
       role: () => (physics.aiAutopilot ? "engineer" : "driver"),
       engineerAi: () => settings.audio.engineerAi,
