@@ -11,9 +11,11 @@ import {
   allKits,
   chooseKit,
   chosenKitId,
+  importedKits,
   kitFromColour,
   kitPackManifest,
   onKitsChange,
+  removeImportedPackage,
   removeMyKit,
   saveMyKit,
   type KitColours,
@@ -224,6 +226,11 @@ export function TeamKitCard({ teamColour, teamName }: TeamKitCardProps) {
         </div>
       ) : (
         <div className="flex flex-wrap items-end gap-2">
+          {current.source === "package" && current.packageId && importedKits().some((k) => k.id === current.id) ? (
+            <Button size="sm" variant="ghost" onClick={() => removeImportedPackage(current.packageId!)}>
+              Remove this pack
+            </Button>
+          ) : null}
           <Button size="sm" variant="secondary" onClick={() => startEditing(current)}>
             {current.source === "mine" ? "Edit this kit" : "Make a kit from this one"}
           </Button>
@@ -240,7 +247,7 @@ export function TeamKitCard({ teamColour, teamName }: TeamKitCardProps) {
       )}
       <span className="lc-hint" aria-live="polite">
         {note ||
-          "Kits from packages come in through the Mods panel (the offline launcher or a clone) or the marketplace. A package's mod.json lists them under \"kits\": see docs/modding.md."}
+          "More kits come from the marketplace (Overline Cloud, in the menu: Add to game) or a package in the Mods panel. A package's mod.json lists them under \"kits\": see docs/modding.md."}
       </span>
     </Card>
   );

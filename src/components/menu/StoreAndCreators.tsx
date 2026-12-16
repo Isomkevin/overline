@@ -36,6 +36,8 @@ import { addCreatorCircuit, addCreatorLivery } from "@/lib/commerce/creator-cont
 import { servicesConnection, waitForPayment, type CheckoutStarted, type PayProvider, type Result } from "@/lib/services/overline-services";
 import { modDefinitions } from "@/lib/mods/mod-content";
 import { describePackage, zipSource } from "@/lib/mods/mod-store";
+import { importFromMarket, kitsImported, marketEntries, takesWholePackages } from "@/lib/commerce/market-import";
+import { DownloadError, type CatalogueEntry } from "@/lib/mods/mod-catalogue";
 
 const field = "w-full rounded border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white outline-none focus:border-lc-volt";
 const btn = "rounded border border-lc-volt px-3 py-1.5 text-sm text-lc-volt disabled:opacity-50";
@@ -141,6 +143,7 @@ export function StoreAndCreators() {
       <span className="text-sm text-white/70" aria-live="polite">
         {note}
       </span>
+      <MarketImport />
       <CreatorTools />
       <Publish />
     </section>
@@ -473,6 +476,95 @@ function Publish() {
           {earn.balances.map((b) => `${(b.owedMinor / 100).toFixed(2)} ${b.currency} owed of ${(b.earnedMinor / 100).toFixed(2)} earned (${b.sales} sales)`).join(" · ")}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * The marketplace into the game: every package this account may have (free ones, and paid ones it owns), each with a
+ * button that brings it in (market-import.ts). A copy that takes mods installs it whole; on the web its team kits come
+ * in and the rest waits for the launcher
+ */
+function MarketImport() {
+  const [entries, setEntries] = useState<CatalogueEntry[] | null>(null);
+  const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [done, setDone] = useState<Record<string, string>>({});
+  const whole = takesWholePackages();
+  useEffect(() => {
+    const abort = new AbortController();
+    void marketEntries(abort.signal).then((r) => {
+      if (abort.signal.aborted) return;
+      if (r.ok) setEntries(r.entries);
+      else setWhy(r.reason);
+    });
+    return () => abort.abort();
+  }, []);
+
+  const bring = async (e: CatalogueEntry) => {
+    setBusy(e.id);
+    setProgress(0);
+    try {
+      const r = await importFromMarket(e, { onProgress: (got, total) => setProgress(total ? got / total : 0) });
+      const text = !r.ok
+        ? `Not brought in: ${r.errors.slice(0, 3).join("; ")}`
+        : r.how === "installed"
+          ? `${r.name} is installed: it is in the game now (Mods panel to switch it off).`
+          : `${r.kits} team kit${r.kits === 1 ? "" : "s"} from ${r.name} added: pick one in the Paddock's Team kit card.${r.left.length ? ` Its ${r.left.join(", ")} come in through the offline launcher.` : ""}`;
+      setDone((d) => ({ ...d, [e.id]: text }));
+    } catch (err) {
+      const reason = err instanceof DownloadError ? `the download failed (${err.failure})` : err instanceof Error ? err.message : String(err);
+      setDone((d) => ({ ...d, [e.id]: `Not brought in: ${reason}` }));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className={card}>
+      <span className="text-white/60">From the marketplace, into the game</span>
+      <p className="m-0 text-xs text-white/60">
+        {whole
+          ? "This copy installs packages whole: circuits, cars, liveries and team kits."
+          : "On the web the game takes team kits straight in; circuits, cars and liveries install through the offline launcher."}
+      </p>
+      {entries === null ? (
+        <span className="text-sm text-white/60">{why || "Reading the marketplace…"}</span>
+      ) : entries.length === 0 ? (
+        <span className="text-sm text-white/60">Nothing here yet: free packages and the ones you own show up here.</span>
+      ) : (
+        entries.map((e) => {
+          const parts = [
+            e.cars ? `${e.cars} car${e.cars === 1 ? "" : "s"}` : "",
+            e.circuits ? `${e.circuits} circuit${e.circuits === 1 ? "" : "s"}` : "",
+            e.liveries ? (e.liveries === 1 ? "1 livery" : `${e.liveries} liveries`) : "",
+            e.kits ? `${e.kits} team kit${e.kits === 1 ? "" : "s"}` : "",
+          ].filter(Boolean);
+          const here = !whole && kitsImported(e.id);
+          const can = whole || (e.kits ?? 0) > 0 || e.kits === undefined;
+          return (
+            <div key={e.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-2">
+              <div className="flex min-w-0 flex-col">
+                <span className="text-sm text-white">
+                  {e.name} <span className="text-white/50">{e.version} · by {e.author}</span>
+                </span>
+                <span className="text-xs text-white/50">{parts.join(", ") || e.description || e.id}</span>
+                {done[e.id] ? <span className="text-xs text-white/70" aria-live="polite">{done[e.id]}</span> : null}
+              </div>
+              <button
+                type="button"
+                disabled={!!busy || !can}
+                onClick={() => void bring(e)}
+                className="rounded border border-white/20 px-3 py-1 text-sm text-white disabled:opacity-40"
+                title={can ? undefined : "Install it through the offline launcher"}
+              >
+                {busy === e.id ? `Bringing it in… ${Math.round(progress * 100)}%` : here ? "Bring in again" : "Add to game"}
+              </button>
+            </div>
+          );
+        })
+      )}
     </div>
   );
 }

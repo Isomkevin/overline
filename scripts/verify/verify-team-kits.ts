@@ -97,6 +97,25 @@ async function main() {
   const s = sanitizeKitColours({ primary: "javascript:alert(1)", wordmark: "A\u0000B".repeat(20), floor: "x" }, kitFromColour("#ccff00"));
   check(s.primary === "#ccff00" && !/\u0000/.test(s.wordmark ?? "") && (s.wordmark?.length ?? 0) <= 24 && s.floor === "light", "kept kits are cleaned: bad colours, control characters, long words");
 
+  // ---- the marketplace into the game ----
+  {
+    const { importPackageSource } = await import("@/lib/commerce/market-import");
+    const kitZip = zipStored([{ path: "mod.json", data: JSON.stringify(good) }]);
+    const src = await zipSource(new Blob([kitZip as BlobPart]));
+    const dd = await describePackage(src, known);
+    const r = dd.ok ? await importPackageSource(src, { id: dd.id, hash: dd.hash }, false) : null;
+    check(!!r && r.ok && r.how === "kits" && r.kits === 1, "on the web a marketplace package's kits come in");
+    check(allKits().some((k) => k.id === "mod:maker.sunset-kit/sunset" && k.source === "package"), "and are on offer from then on, no install needed");
+    const again = dd.ok ? await importPackageSource(src, { id: dd.id, hash: dd.hash }, false) : null;
+    check(!!again && again.ok && allKits().filter((k) => k.id === "mod:maker.sunset-kit/sunset").length === 1, "bringing it in again keeps one copy");
+    const wrong = dd.ok ? await importPackageSource(src, { id: dd.id, hash: "0".repeat(64) }, false) : null;
+    check(!!wrong && !wrong.ok, "a package that isn't the one listed is refused");
+    const { removeImportedPackage } = await import("@/lib/mods/team-kit");
+    chooseKit("mod:maker.sunset-kit/sunset");
+    removeImportedPackage("maker.sunset-kit");
+    check(chosenKit("#ccff00") === undefined, "removing it takes the kit away and the team back to its colour");
+  }
+
   if (failed) {
     console.log(`${failed} check(s) failed.`);
     process.exit(1);

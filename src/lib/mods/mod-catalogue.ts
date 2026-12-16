@@ -57,6 +57,8 @@ export interface CatalogueEntry {
   circuits?: number;
   cars?: number;
   liveries?: number;
+  /** Team kits (team-kit.ts) */
+  kits?: number;
   /** A picture of it, as an absolute URL */
   preview?: string;
 }
@@ -181,6 +183,7 @@ export function parseCatalogue(raw: unknown, url: string, pageOrigin: string): P
       circuits: optional("circuits", count(v.circuits), COUNT),
       cars: optional("cars", count(v.cars), COUNT),
       liveries: optional("liveries", count(v.liveries), COUNT),
+      kits: optional("kits", count(v.kits), COUNT),
       preview: optional("preview", catalogueLink(v.preview, url, pageOrigin), LINK),
     } satisfies CatalogueEntry;
     if (wrong.length) return void problems.push(`${where}${id ? ` (${id})` : ""}: ${wrong.join("; ")}`);

@@ -121,6 +121,7 @@ export function registerPackageKits(kits: readonly TeamKit[]): void {
 }
 
 const MINE_KEY = "overline.teamKits.mine.v1";
+const IMPORTED_KEY = "overline.teamKits.imported.v1";
 const CHOSEN_KEY = "overline.teamKit.chosen.v1";
 
 const storage = (): Storage | null => {
@@ -193,8 +194,67 @@ export function removeMyKit(id: string): void {
   changed();
 }
 
-/** Every kit the player can pick: the game's, the packages', their own */
-export const allKits = (): TeamKit[] => [...BUILT_IN_KITS, ...packageKits, ...myKits()];
+// ---- kits brought in from the marketplace (any copy of the game, the web included) ----
+
+/**
+ * Kits taken straight from a package the marketplace sent: kept in this browser, so they work where mods can't be
+ * installed (a copy on the web). Kits are colours and words, never files, so nothing a package carries is run or served.
+ */
+export function importedKits(): TeamKit[] {
+  try {
+    const v = JSON.parse(storage()?.getItem(IMPORTED_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((k): k is Record<string, unknown> => !!k && typeof k === "object" && typeof (k as { id?: unknown }).id === "string" && String((k as { id: string }).id).startsWith("mod:"))
+      .slice(0, 128)
+      .map((k) => ({
+        ...sanitizeKitColours(k, kitFromColour("#ccff00")),
+        id: String(k.id).slice(0, 80),
+        name: typeof k.name === "string" ? k.name.slice(0, 40) : "Kit",
+        author: typeof k.author === "string" ? k.author.slice(0, 80) : "",
+        source: "package" as const,
+        packageId: typeof k.packageId === "string" ? k.packageId.slice(0, 41) : undefined,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps a package's kits (a checked manifest's), in place of any kept from the same package; how many */
+export function importPackageKits(m: { id: string; credit: { author: string }; kits?: readonly (KitColours & { id: string; name: string })[] }): number {
+  const kits: TeamKit[] = (m.kits ?? []).map((k) => ({
+    ...sanitizeKitColours(k, kitFromColour(k.primary)),
+    id: `mod:${m.id}/${k.id}`,
+    name: k.name,
+    author: m.credit.author,
+    source: "package",
+    packageId: m.id,
+  }));
+  const list = [...kits, ...importedKits().filter((k) => k.packageId !== m.id)].slice(0, 128);
+  try {
+    storage()?.setItem(IMPORTED_KEY, JSON.stringify(list));
+  } catch {
+    return 0;
+  }
+  changed();
+  return kits.length;
+}
+
+/** Takes a package's imported kits away (a kit worn from it goes back to the team colour) */
+export function removeImportedPackage(packageId: string): void {
+  try {
+    storage()?.setItem(IMPORTED_KEY, JSON.stringify(importedKits().filter((k) => k.packageId !== packageId)));
+  } catch {
+    /* nothing kept */
+  }
+  changed();
+}
+
+/** Every kit the player can pick: the game's, the installed packages', those brought in from the marketplace, their own */
+export const allKits = (): TeamKit[] => {
+  const installed = new Set(packageKits.map((k) => k.id));
+  return [...BUILT_IN_KITS, ...packageKits, ...importedKits().filter((k) => !installed.has(k.id)), ...myKits()];
+};
 
 /** The chosen kit's id; null: the team's own colour */
 export function chosenKitId(): string | null {
