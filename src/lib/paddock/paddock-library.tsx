@@ -11,11 +11,15 @@ import { action, createLibrary, defineAction, defineComponent, useIsStreaming, u
 import { z } from "zod/v4";
 import type { Clause as ClauseT } from "./rulebook";
 import { STAFF, fmtK, type PaddockSave, type StaffId } from "./paddock-state";
+import { partById } from "./tech/parts";
+import type { TechSummary } from "./tech/summary";
 
 export interface PaddockEnv {
   save: PaddockSave;
   rules: ClauseT[];
   decided?: string;
+  /** The technical world's facts (the Factory, the grid, the stewards' room), when a world is open */
+  tech?: TechSummary;
 }
 export const PaddockContextR = createContext<PaddockEnv | null>(null);
 const useEnv = () => useContext(PaddockContextR);
@@ -49,6 +53,16 @@ export const ProtestAction = defineAction({
   description: "Lodge a protest against a rival (their code) under a clause (its ref). Costs a 25k deposit.",
   params: z.object({ rival: z.string(), ref: z.string() }),
 });
+export const CommissionAction = defineAction({
+  name: "Commission",
+  description: "Commission a part from the Factory's catalogue (its id, e.g. rw-low-drag): the factory builds it over race weekends",
+  params: z.object({ partId: z.string() }),
+});
+export const ProtestPartAction = defineAction({
+  name: "ProtestPart",
+  description: "Protest a rival constructor's part (the team's id and the part's id) before the Stewards. Costs a 25k deposit.",
+  params: z.object({ team: z.string(), partId: z.string() }),
+});
 export const DeclineAction = defineAction({
   name: "Decline",
   description: "Decline the proposal",
@@ -61,7 +75,7 @@ export const PCall = defineComponent({
   name: "PCall",
   props: z.object({
     label: z.string().describe("2-4 words: 'Approve package', 'Adopt plan', 'Protest ROU'"),
-    action: action().describe("@Approve(...), @AdoptPlan(...), @AdoptPlay(...), @Protest(...), @Decline(...) or @ToAssistant(\"a follow-up question to this staff member\")"),
+    action: action().describe("@Approve(...), @Commission(...), @AdoptPlan(...), @AdoptPlay(...), @Protest(...), @ProtestPart(...), @Decline(...) or @ToAssistant(\"a follow-up question to this staff member\")"),
     tone: z.enum(["info", "good", "warn", "bad"]).optional(),
   }),
   description: "A decision button",
@@ -154,6 +168,43 @@ export const Package = defineComponent({
   },
 });
 
+export const Part = defineComponent({
+  name: "Part",
+  props: z.object({
+    partId: z.string().describe("A part's id from TECH.candidates"),
+    gain: z.string().describe("The simulation department's prediction, hedged: '≈0.21 s ± 0.06 a lap'"),
+    why: z.string().describe("One line: why this part now"),
+    call: PCall.ref,
+  }),
+  description: "A part from the Factory's catalogue: its name, cost and legality come from the game",
+  component: ({ props, renderNode }) => {
+    const env = useEnv();
+    const part = partById(props.partId);
+    if (!part) return null;
+    const cand = env?.tech?.candidates.find((c) => c.partId === part.id);
+    const building = env?.tech?.projects.some((p) => p.name === part.name) || env?.tech?.shelf.includes(part.name) || env?.tech?.onCar.some((p) => p.name === part.name);
+    const short = env ? part.costK > env.save.budgetK : false;
+    const grey = cand?.status === "grey";
+    return (
+      <div className={`pd-card${short && !building ? " pd-short" : ""}`} style={grey ? { borderColor: AMBER } : undefined}>
+        <div className="pd-card-top">
+          <span className="pd-area">{part.department}</span>
+          <span className="pd-cost">{fmtK(part.costK)}</span>
+        </div>
+        <b className="pd-card-title">{part.name}</b>
+        <span className="pd-gain">{props.gain}</span>
+        <span className="pd-detail">{props.why}</span>
+        {grey && part.concept && (
+          <span className="pd-detail" style={{ color: AMBER }}>
+            Grey area under {part.concept.clauseId}: passes the test, not the intent
+          </span>
+        )}
+        {building ? <span className="pd-ok">✓ In the factory</span> : short ? <span className="pd-warn">Over budget</span> : renderNode(props.call)}
+      </div>
+    );
+  },
+});
+
 export const Plan = defineComponent({
   name: "Plan",
   props: z.object({
@@ -234,7 +285,7 @@ export const Play = defineComponent({
 
 export const Choices = defineComponent({
   name: "Choices",
-  props: z.object({ items: z.array(z.union([Package.ref, Plan.ref, Play.ref])).describe("2 or 3 options side by side") }),
+  props: z.object({ items: z.array(z.union([Package.ref, Part.ref, Plan.ref, Play.ref])).describe("2 or 3 options side by side") }),
   description: "Options side by side",
   component: ({ props, renderNode }) => <div className="pd-choices">{renderNode(props.items)}</div>,
 });
@@ -273,7 +324,7 @@ export const Calls = defineComponent({
   component: ({ props, renderNode }) => <div className="pd-calls">{renderNode(props.calls)}</div>,
 });
 
-const MemoChild = z.union([Para.ref, Figures.ref, Choices.ref, Package.ref, Plan.ref, Play.ref, Clause.ref, Hearing.ref, Calls.ref]);
+const MemoChild = z.union([Para.ref, Figures.ref, Choices.ref, Package.ref, Part.ref, Plan.ref, Play.ref, Clause.ref, Hearing.ref, Calls.ref]);
 
 export const Memo = defineComponent({
   name: "Memo",
@@ -310,6 +361,6 @@ function MemoFrame({ from, subject, children }: { from: StaffId; subject: string
 
 export const paddockLibrary = createLibrary({
   root: "Memo",
-  components: [Memo, Para, Figures, Fig, Choices, Package, Plan, Play, Clause, Hearing, Calls, PCall],
-  actions: [ApproveAction, AdoptPlanAction, AdoptPlayAction, ProtestAction, DeclineAction],
+  components: [Memo, Para, Figures, Fig, Choices, Package, Part, Plan, Play, Clause, Hearing, Calls, PCall],
+  actions: [ApproveAction, CommissionAction, AdoptPlanAction, AdoptPlayAction, ProtestAction, ProtestPartAction, DeclineAction],
 });

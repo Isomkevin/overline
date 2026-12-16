@@ -16,6 +16,7 @@ import { readMemory } from "@/lib/ai/overlord/overlord-memory";
 import { weaknessOf } from "@/lib/ai/overlord/player-model";
 import { TRACKS, getTrackInfo } from "@/lib/track-registry";
 import { rulebook } from "./rulebook";
+import { paddockGridOf } from "./tech/store";
 import { t } from "@/i18n/runtime";
 
 /** A series as the career screen names it ("GT3 Europe"), not its id made readable ("Gt 3 (Europe)") */
@@ -55,6 +56,10 @@ export interface PaddockContext {
   rounds: { circuit: string; position: number | null; penaltyS: number; dnf?: boolean }[];
   rivals: { code: string; name: string; points: number; position: number; pace: number; aggression: number }[];
   driver: { weakness: string; weakBand?: "slow" | "medium" | "fast"; corners?: Record<string, number>; consistency?: number; trials: number; trialsBeaten: number; nemesis?: string };
+  /** The career's grid for the technical world (tech/store.ts); absent in the demo */
+  grid?: import("./tech/store").GridInfo;
+  /** Each rival's name by id, for the constructors' driver lists */
+  rivalNames?: Record<string, string>;
 }
 
 const humanize = (s: string) => s.replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
@@ -118,6 +123,8 @@ function fromCareer(run: CareerRun, driver: PaddockContext["driver"]): PaddockCo
   }
   return {
     demo: false,
+    grid: paddockGridOf(run) ?? undefined,
+    rivalNames: Object.fromEntries(run.rivals.map((r) => [r.id, `${r.first} ${r.last}`])),
     careerId: run.id,
     team: "Overline Racing",
     series: series ? seriesLabel(series.family, series.region) : season.seriesId,
@@ -231,6 +238,8 @@ export interface PaddockSave {
   hearings: Hearing[];
   memos: Partial<Record<StaffId, { at: number; program: string; decided?: string }>>;
   roundsSeen: number;
+  /** Engineer mode: in career rounds the AI driver has the car and the player runs the pit wall */
+  engineerMode?: boolean;
   /** Per career round (by its index): the plays watched for on track and the ones the car used (play-watch.ts) */
   raceLog?: Record<string, { watched: string[]; used: { ref: string; evidence: string }[] }>;
 }

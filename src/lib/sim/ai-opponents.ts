@@ -565,6 +565,8 @@ export interface AiCarStats {
   lapTimesMs: number[];
   /** Running position at each completed lap (1 = leading) */
   lapPositions: number[];
+  /** The highest speed the car reached in the race (km/h): what public timing's speed traps show */
+  speedTrapKmh: number;
 }
 
 /** How the field sets a car's target speed and steering gain (null: a car without an AI tuning hook) */
@@ -681,6 +683,11 @@ export interface AiFieldOptions {
    * few at a time); any missing are made here
    */
   peers?: readonly SimulatorCar[];
+  /**
+   * Each car's performance specification by driver code (performance-spec.ts): the Paddock's constructors' cars,
+   * each built to its own team's spec. A car without one runs as configured
+   */
+  specs?: Readonly<Record<string, Partial<import('./performance-spec').CarPerformanceSpec>>>;
 }
 
 export type { AiGridOrder, PlayerGridSlot } from '@/lib/sim/race-setup';
@@ -1146,6 +1153,7 @@ const emptyStats = (): AiCarStats => ({
   marshalRecoveries: 0,
   passes: 0,
   lapTimesMs: [],
+  speedTrapKmh: 0,
   lapPositions: [],
 });
 
@@ -1337,6 +1345,7 @@ export class AiOpponentField implements AiRace {
     let tuning: AiTrackTuning | null = null;
     for (const [i, d] of drivers.entries()) {
       const sim = options.peers?.[i] ?? (player.createAiPeerCar ? player.createAiPeerCar() : new F1Physics2026(track));
+      (sim as SimulatorCar).setPerformanceSpec?.(options.specs?.[d.code] ?? null);
       sim.assistPreset = 'pro';
       // Pro starts a car on its own ABS and TC, a player's dials: the field drives its rejoins (`out.inputs`) without
       // them, as ever
@@ -4720,6 +4729,8 @@ export class AiOpponentField implements AiRace {
 
   private trackDistance(car: FieldCar): void {
     const s = car.sim.sMeters;
+    const kmh = Math.abs(car.sim.vxMs) * 3.6;
+    if (Number.isFinite(kmh) && kmh > car.stats.speedTrapKmh && kmh < 500) car.stats.speedTrapKmh = kmh;
     car.prevS = s;
     const clock = car.clock;
     const lapsBefore = clock.lapsDone;
@@ -4842,6 +4853,17 @@ export class AiOpponentField implements AiRace {
   }
 
   /** Physics of every car in the field, AI cars in grid order then the player (for the shared track environment) */
+  /**
+   * Each AI car built to its constructor's spec, by driver code (performance-spec.ts); a car not named runs as
+   * configured. The Paddock's career rounds set it before the start
+   */
+  public setCarSpecs(specs: Readonly<Record<string, Partial<import('./performance-spec').CarPerformanceSpec>>> | null): void {
+    for (const car of this.cars) {
+      if (!car.ai) continue;
+      car.ai.setPerformanceSpec?.(specs?.[car.code] ?? null);
+    }
+  }
+
   public sims(): readonly SimulatorCar[] {
     return this.allSims;
   }
@@ -5237,6 +5259,7 @@ export class AiOpponentField implements AiRace {
           damage: c.damage.pristine ? undefined : Math.round(c.damage.overall * 100) / 100,
           bestLapMs: c.bestLapMs,
           lastLapMs: c.lastLapMs,
+          speedTrapKmh: c.stats.speedTrapKmh > 0 ? Math.round(c.stats.speedTrapKmh * 10) / 10 : undefined,
           trackS: lapPositionM(c.distM, L),
           raceDistM: c.distM,
           compound: c.sim.tireCompound,

@@ -35,6 +35,31 @@ import {
 } from "@/lib/paddock/paddock-state";
 import { PADDOCK_CSS } from "./paddock-css";
 import { devEffectLine } from "@/lib/paddock/paddock-race";
+import { TechPanel, type TechActions } from "./TechPanel";
+import { TECH_KEY, demoRound, loadDemoTech, loadTech, resetTech, saveTech, type SavedWorld } from "@/lib/paddock/tech/store";
+import { commission, defend, fitPart, hireStaff, protest, unfitPart, type ActionResult } from "@/lib/paddock/tech/world";
+import { techSummary } from "@/lib/paddock/tech/summary";
+import { teamSpec } from "@/lib/paddock/tech/constructors";
+import { combineSpecs } from "@/lib/sim/performance-spec";
+import { partById } from "@/lib/paddock/tech/parts";
+import { SimTestHost, type SimTest } from "@/lib/paddock/tech/sim-test-host";
+import { getTrackInfo } from "@/lib/track-registry";
+import { carById, isCarId } from "@/lib/cars/car-registry";
+import { withBasePath } from "@/lib/base-path";
+
+/**
+ * One bank account: the Paddock's ledger. What the technical world earned or spent since the two last agreed (its
+ * sponsors, the Federation's prize fund, fines, deposits back) is booked in the ledger, and the world's copy of the
+ * budget is set to the ledger's
+ */
+function reconcile(w: SavedWorld, s: PaddockSave, label: string): { world: SavedWorld; save: PaddockSave } {
+  const me = w.teams.find((t) => t.player)!;
+  const delta = Math.round(me.budgetK - (me.syncedK ?? me.budgetK));
+  const budgetK = s.budgetK + delta;
+  const save: PaddockSave = delta ? { ...s, budgetK, ledger: [{ at: Date.now(), who: "you", text: label, amountK: delta }, ...s.ledger] } : s;
+  const world: SavedWorld = { ...w, teams: w.teams.map((t) => (t.player ? { ...t, budgetK, syncedK: budgetK } : t)) };
+  return { world, save };
+}
 
 interface MemoView {
   text: string;
@@ -55,12 +80,25 @@ export function Paddock() {
   saveRef.current = save;
   const rules = useMemo(() => rulebook(), []);
   const ai = useMemo(() => (typeof window === "undefined" ? null : loadPlayerSettings().audio.engineerAi), []);
+  const [world, setWorld] = useState<SavedWorld | null>(null);
+  const worldRef = useRef<SavedWorld | null>(null);
+  worldRef.current = world;
+  const [tests, setTests] = useState<Record<string, SimTest>>({});
+  const simHost = useMemo(() => (typeof window !== "undefined" && SimTestHost.available() ? new SimTestHost() : null), []);
+  useEffect(() => () => simHost?.stop(), [simHost]);
 
   /** The season as the game has it now, and the rounds raced since: prize money, hearings, protests */
   const sync = useCallback(() => {
     const c = paddockContext();
     setCtx(c);
-    const s = catchUp(loadPaddock(c), c);
+    let s = catchUp(loadPaddock(c), c);
+    // The technical world: the career's, or the demo's when no career is under way
+    const w0 = c.grid ? loadTech(c.grid) : loadDemoTech(c.team);
+    const r = reconcile(w0, s, "The Federation: sponsors, prize fund, fines and deposits");
+    s = r.save;
+    saveTech(c.grid?.careerId ?? "demo", r.world);
+    worldRef.current = r.world;
+    setWorld(r.world);
     savePaddock(s);
     saveRef.current = s;
     setSave(s);
@@ -70,7 +108,7 @@ export function Paddock() {
   // player coming back to this one
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === null || e.key === "overline.paddock" || /career/i.test(e.key)) sync();
+      if (e.key === null || e.key === "overline.paddock" || e.key === TECH_KEY || /career/i.test(e.key)) sync();
     };
     const onFocus = () => document.visibilityState === "visible" && sync();
     window.addEventListener("storage", onStorage);
@@ -87,6 +125,57 @@ export function Paddock() {
     setSave(s);
   };
   const flash = (text: string, ok = true) => toasts.show(text, { tone: ok ? "good" : "bad" });
+
+  /** A decision in the technical world, paid from (or into) the one ledger */
+  const act = (f: (w: SavedWorld) => ActionResult, label: string) => {
+    const w = worldRef.current;
+    const s = saveRef.current;
+    if (!w || !s || !ctx) return;
+    // The world spends what the ledger has
+    const synced: SavedWorld = { ...w, teams: w.teams.map((t) => (t.player ? { ...t, budgetK: s.budgetK, syncedK: s.budgetK } : t)) };
+    const res = f(synced);
+    flash(res.message, res.ok);
+    if (!res.ok) return;
+    const r = reconcile({ ...(res.world as SavedWorld), gridKey: w.gridKey, roundsRecorded: w.roundsRecorded }, s, `${label}: ${res.message}`);
+    saveTech(ctx.grid?.careerId ?? "demo", r.world);
+    worldRef.current = r.world;
+    setWorld(r.world);
+    commit(r.save);
+  };
+  const techActions: TechActions = {
+    commission: (id) => act((w) => commission(w, id), "Factory"),
+    fit: (id) => act((w) => fitPart(w, id), "Factory"),
+    unfit: (id) => act((w) => unfitPart(w, id), "Factory"),
+    hire: (d) => act((w) => hireStaff(w, d), "Staff"),
+    protest: (team, part) => act((w) => protest(w, team, part), "Stewards"),
+    defend: (id, choice) => act((w) => defend(w, id, choice), "Stewards"),
+    backgroundRound: ctx?.demo ? () => act((w) => ({ world: demoRound(w as SavedWorld), ok: true, message: `Round ${w.round + 1} raced in the background` }), "Demo") : undefined,
+    simTest: simHost
+      ? (partId) => {
+          const w = worldRef.current;
+          const part = partById(partId);
+          if (!w || !part || !ctx) return;
+          const me = w.teams.find((t) => t.player)!;
+          const before = combineSpecs(teamSpec(me), {});
+          const after = teamSpec({ ...me, fitted: [...me.fitted.filter((id) => partById(id)?.slot !== part.slot), part.id] });
+          // The next round's circuit when it has data, else a generated one every copy ships
+          const fallback = { trackId: "gen_04zkdax", trackUrl: new URL(withBasePath("/tracks/gen_04zkdax/track_data.json"), window.location.href).href };
+          const id = ctx.nextRound?.trackId ?? fallback.trackId;
+          let url = fallback.trackUrl;
+          try {
+            const info = getTrackInfo(id);
+            if (info.dataUrl) url = new URL(withBasePath(info.dataUrl), window.location.href).href;
+          } catch {}
+          // The career's car, where its physics can take a spec
+          let vehicle = "f12026-car";
+          try {
+            if (!ctx.demo && isCarId(ctx.car)) vehicle = carById(ctx.car).physics;
+          } catch {}
+          setTests((t) => ({ ...t, [partId]: { state: "running", deltaS: null, trapKmh: null } }));
+          simHost.run({ trackId: url === fallback.trackUrl ? fallback.trackId : id, trackUrl: url, fallback, vehicle, before, after }, (r) => setTests((t) => ({ ...t, [partId]: r })));
+        }
+      : null,
+  };
 
   /** The oldest pending hearing, ruled now (its fine and trust applied), for the Stewards' memo */
   const ruleNext = useCallback((): Hearing | null => {
@@ -140,7 +229,8 @@ export function Paddock() {
         },
         ac.signal,
         hearing,
-        opts.ask
+        opts.ask,
+        worldRef.current ? techSummary(worldRef.current) : undefined
       );
     },
     [ctx, ai, ruleNext]
@@ -166,6 +256,8 @@ export function Paddock() {
     else if (e.type === "AdoptPlay") d = { type: "AdoptPlay", ref: String(p.ref ?? ""), title: String(p.title ?? ""), risk: 0 };
     else if (e.type === "Protest") d = { type: "Protest", rival: String(p.rival ?? ""), ref: String(p.ref ?? "") };
     else if (e.type === "Decline") d = { type: "Decline", title: String(p.title ?? "") };
+    else if (e.type === "Commission") return techActions.commission(String(p.partId ?? ""));
+    else if (e.type === "ProtestPart") return techActions.protest(String(p.team ?? ""), String(p.partId ?? ""));
     if (!d) return;
     const r = decide(save, ctx, active, d);
     flash(r.message, r.ok);
@@ -190,7 +282,7 @@ export function Paddock() {
 
   const pending = save.hearings.filter((h) => h.status === "pending").length;
   const memo = memos[active];
-  const env = { save, rules, decided: save.memos[active]?.decided };
+  const env = { save, rules, decided: save.memos[active]?.decided, tech: world ? techSummary(world) : undefined };
   const aiOn = ai ? localAiOn(ai) : false;
   const staff = STAFF[active];
   const trustTone = save.reputation >= 60 ? "good" : save.reputation >= 40 ? "warn" : "bad";
@@ -320,7 +412,7 @@ export function Paddock() {
           </Sheet>
 
           <div className="flex min-w-0 flex-col gap-3">
-            <Card title="On the car" description="What the upgrades do in the next career round">
+            <Card title="On the car" description="Development levels; the Factory's parts are below">
               <div className="grid grid-cols-2 gap-2">
                 {(["aero", "mechanical", "power", "reliability"] as const).map((k) => (
                   <Well key={k} className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
@@ -330,6 +422,17 @@ export function Paddock() {
                 ))}
               </div>
               <p className="lc-hint m-0 mt-2">{devEffectLine(save.dev)}</p>
+            </Card>
+            <Card title="Race weekend" description={save.engineerMode ? "Engineer mode: the AI driver races the car, you run the pit wall" : "You drive the car yourself"}>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant={save.engineerMode ? "secondary" : "primary"} onClick={() => commit({ ...save, engineerMode: false })}>
+                  I drive
+                </Button>
+                <Button size="sm" variant={save.engineerMode ? "primary" : "secondary"} onClick={() => commit({ ...save, engineerMode: true })}>
+                  Engineer mode
+                </Button>
+              </div>
+              <p className="lc-hint m-0 mt-2">In engineer mode the driver has the car from the lights: watch from any camera, call the stops from the pit wall, and press the autopilot key to take the wheel.</p>
             </Card>
             <Card title="Race plans">
               {save.plans.length ? (
@@ -376,7 +479,9 @@ export function Paddock() {
           </div>
         </div>
 
-        <Card title="The rulebook" description={`Read from the game's code: ${rules.length} clauses, with the numbers the game enforces`}>
+        {world && <TechPanel world={world} budgetK={save.budgetK} actions={techActions} tests={tests} demo={ctx.demo} />}
+
+        <Card title="Sporting regulations" description={`Read from the game's code: ${rules.length} clauses, with the numbers race control enforces`}>
           <Disclosure moreLabel="Show the clauses" lessLabel="Hide the clauses" count={rules.length}>
             <div className="grid gap-3 md:grid-cols-2">
               {rules.map((c) => (
@@ -400,6 +505,7 @@ export function Paddock() {
                 variant="danger"
                 onClick={() => {
                   resetPaddock(save.careerId);
+                  resetTech(ctx.grid?.careerId ?? "demo");
                   location.reload();
                 }}
               >

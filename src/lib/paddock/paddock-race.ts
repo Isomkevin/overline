@@ -3,9 +3,11 @@
  * happened in that round comes back to the Paddock.
  *
  * Into the race (career rounds only, the active career's own save):
- * - Development: each level of aero, mechanical grip and power above the base takes 2 skill points off the field's
- *   pace (about 0.15-0.2% of a lap each, `aiSkillModifiers`), so the gap to the rivals on track is the gap the
- *   Technical Director bought. Reliability 3 and up makes the car stand contact better: one step less damage.
+ * - Development is in the car's physics (performance-spec.ts): each level of aero, mechanical grip and power above
+ *   the base is downforce, grip or engine torque on the player's car (`devSpec`), and the Factory's parts and every
+ *   rival constructor's car come from the technical world (tech/world.ts), each AI driver's car built to its own
+ *   team's spec. The field's skill is the career's, untouched: the gap on track is the gap the engineering made.
+ *   Reliability 3 and up makes the car stand contact better: one step less damage.
  * - The race plan adopted for the circuit, the grey-area plays in use and the hearings still pending: read out in the
  *   pit wall's briefing.
  *
@@ -14,6 +16,11 @@
  */
 import type { DamageLevel } from "@/lib/sim/car-damage";
 import { loadCareerSave } from "@/lib/career/career-state";
+import { combineSpecs, NEUTRAL_SPEC, type CarPerformanceSpec } from "@/lib/sim/performance-spec";
+import { loadTech, specsForRound, type GridInfo } from "./tech/store";
+import { bookNow } from "./tech/world";
+import { compliance } from "./tech/scrutineering";
+import { partById } from "./tech/parts";
 import { fmtK, prizeK, type PaddockSave } from "./paddock-state";
 import type { PlayUse } from "./play-watch";
 
@@ -23,20 +30,32 @@ const KEY = "overline.paddock";
 export const DEV_AREAS = ["aero", "mechanical", "power", "reliability"] as const;
 export type DevArea = (typeof DEV_AREAS)[number];
 
-/** Skill points off the field per development level above the base (areas that make the car faster) */
-export const SKILL_PER_LEVEL = 2;
+/** What one development level above the base puts on the car (performance-spec.ts multipliers) */
+export const DEV_LEVEL_EFFECT: Record<Exclude<DevArea, "reliability">, Partial<CarPerformanceSpec>> = {
+  aero: { frontDownforceMult: 1.015, rearDownforceMult: 1.015 },
+  mechanical: { gripMult: 1.005 },
+  power: { powerMult: 1.01 },
+};
 
 export interface PaddockBrief {
   careerId: string;
   plan: string | null;
   dev: Record<DevArea, number>;
-  /** Skill points taken off the field's pace */
-  skillDelta: number;
   /** Damage steps the car's reliability takes off (0-2) */
   damageSteps: number;
   plays: { ref: string; title: string; risk: number }[];
   pendingHearings: number;
   budgetK: number;
+  /** The player's car: the development levels and the Factory's fitted parts, in the physics */
+  playerSpec: CarPerformanceSpec;
+  /** Each rival's car by the rival's id (its constructor's spec); the race turns ids into codes (`specs`) */
+  specsById: Record<string, CarPerformanceSpec>;
+  /** The same by the code each rival races under, set by the career round that knows the codes */
+  specs?: Record<string, CarPerformanceSpec>;
+  /** The Factory's parts on the car, and the grey areas among them, for the briefing */
+  parts: { name: string; grey: boolean }[];
+  /** Engineer mode: the AI driver has the car from the lights; the player watches and calls the pit wall */
+  engineerMode: boolean;
 }
 
 /** The active career's id, or null (no career: the race isn't a career round) */
@@ -61,52 +80,77 @@ function readSave(careerId: string): PaddockSave | null {
   }
 }
 
-/** What car development is worth on track */
-export function devEffect(dev: Record<DevArea, number>): { skillDelta: number; damageSteps: number } {
-  const above = (k: DevArea) => Math.max(0, Math.min(5, Math.round(dev[k] ?? 1)) - 1);
+const levelsAbove = (dev: Record<DevArea, number>, k: DevArea) => Math.max(0, Math.min(5, Math.round(dev[k] ?? 1)) - 1);
+
+/** The development levels as the car's spec: each level above the base, its area's effect again */
+export function devSpec(dev: Record<DevArea, number>): CarPerformanceSpec {
+  let spec: CarPerformanceSpec = { ...NEUTRAL_SPEC };
+  for (const area of ["aero", "mechanical", "power"] as const) {
+    for (let i = 0; i < levelsAbove(dev, area); i++) spec = combineSpecs(spec, DEV_LEVEL_EFFECT[area]);
+  }
+  return spec;
+}
+
+/** What car development is worth on track: the spec on the car and the damage steps reliability takes off */
+export function devEffect(dev: Record<DevArea, number>): { spec: CarPerformanceSpec; damageSteps: number } {
   return {
-    skillDelta: -SKILL_PER_LEVEL * (above("aero") + above("mechanical") + above("power")),
+    spec: devSpec(dev),
     damageSteps: (dev.reliability ?? 1) >= 5 ? 2 : (dev.reliability ?? 1) >= 3 ? 1 : 0,
   };
 }
 
+const pct = (m: number) => `${m >= 1 ? "+" : "−"}${(Math.abs(m - 1) * 100).toFixed(1)}%`;
+
 /** A line for the Paddock and the briefing: what the upgrades do in the race */
 export function devEffectLine(dev: Record<DevArea, number>): string {
-  const { skillDelta, damageSteps } = devEffect(dev);
+  const { spec, damageSteps } = devEffect(dev);
   const parts: string[] = [];
-  if (skillDelta) parts.push(`the field ${Math.abs(skillDelta)} skill points slower against you (about ${(Math.abs(skillDelta) * 0.08).toFixed(1)}% a lap)`);
+  if (spec.frontDownforceMult !== 1) parts.push(`downforce ${pct(spec.frontDownforceMult)}`);
+  if (spec.gripMult !== 1) parts.push(`mechanical grip ${pct(spec.gripMult)}`);
+  if (spec.powerMult !== 1) parts.push(`engine power ${pct(spec.powerMult)}`);
   if (damageSteps) parts.push(`${damageSteps === 2 ? "contact does far less damage" : "contact does less damage"}`);
-  return parts.length ? `Upgrades on: ${parts.join("; ")}.` : "No upgrades yet: the car is as the series built it.";
+  return parts.length ? `Upgrades on the car: ${parts.join("; ")}.` : "No upgrades yet: the car is as the series built it.";
 }
 
-/** The Paddock's part in the coming career round on `trackId`, or null when there's nothing for it */
-export function paddockBrief(trackId: string, careerId = activeCareerId()): PaddockBrief | null {
+/**
+ * The Paddock's part in the coming career round on `trackId`, or null when there's nothing for it. With the career's
+ * grid (`grid`) the technical world's cars come too: the Factory's parts on the player's car, each rival's
+ * constructor's on theirs; without it, only the development levels
+ */
+export function paddockBrief(trackId: string, careerId = activeCareerId(), grid?: GridInfo): PaddockBrief | null {
   if (!careerId) return null;
   const s = readSave(careerId);
-  if (!s) return null;
-  const plan = s.plans.find((p) => p.trackId === trackId)?.text ?? null;
-  const { skillDelta, damageSteps } = devEffect(s.dev);
+  const world = grid ? loadTech(grid) : null;
+  if (!s && !world) return null;
+  const dev = s?.dev ?? { aero: 1, mechanical: 1, power: 1, reliability: 1 };
+  const plan = s?.plans.find((p) => p.trackId === trackId)?.text ?? null;
+  const { spec, damageSteps } = devEffect(dev);
+  const tech = world ? specsForRound(world) : null;
+  const me = world?.teams.find((t) => t.player);
+  const book = world ? bookNow(world) : null;
   return {
     careerId,
     plan,
-    dev: { ...s.dev },
-    skillDelta,
+    dev: { ...dev },
     damageSteps,
-    plays: s.plays.map((p) => ({ ref: p.ref, title: p.title, risk: p.risk })),
-    pendingHearings: s.hearings.filter((h) => h.status === "pending").length,
-    budgetK: s.budgetK,
+    plays: (s?.plays ?? []).map((p) => ({ ref: p.ref, title: p.title, risk: p.risk })),
+    pendingHearings: (s?.hearings.filter((h) => h.status === "pending").length ?? 0) + (world?.hearings.filter((h) => h.status === "pending" && h.team === "player").length ?? 0),
+    budgetK: s?.budgetK ?? 0,
+    playerSpec: tech ? combineSpecs(tech.playerSpec, spec) : spec,
+    specsById: tech?.specsById ?? {},
+    parts: (me?.fitted ?? []).map((id) => partById(id)).filter((p) => !!p).map((p) => ({ name: p!.name, grey: compliance(book!, p!).status === "grey" })),
+    engineerMode: s?.engineerMode === true,
   };
 }
 
 const DAMAGE_ORDER: DamageLevel[] = ["off", "reduced", "full"];
 
-/** A career round's skill and damage with the Paddock's development applied */
+/** A career round's damage with the car's reliability applied (the field's skill is the career's: speed is in the cars) */
 export function withPaddock<T extends { aiSkill: number; damage: DamageLevel }>(plan: T, brief: PaddockBrief | null): T {
   if (!brief) return plan;
   const di = DAMAGE_ORDER.indexOf(plan.damage);
   return {
     ...plan,
-    aiSkill: Math.max(0, Math.min(100, plan.aiSkill + brief.skillDelta)),
     damage: di > 0 ? DAMAGE_ORDER[Math.max(0, di - brief.damageSteps)] : plan.damage,
   };
 }
@@ -114,6 +158,11 @@ export function withPaddock<T extends { aiSkill: number; damage: DamageLevel }>(
 /** The briefing's lines from the Paddock (the plan has its own headline) */
 export function briefingPaddockLines(b: PaddockBrief): string[] {
   const lines = [devEffectLine(b.dev)];
+  if (b.engineerMode) lines.push("Engineer mode: the driver has the car from the lights. You run the pit wall; the autopilot key takes the wheel.");
+  if (b.parts.length) {
+    const grey = b.parts.filter((p) => p.grey);
+    lines.push(`From the Factory: ${b.parts.map((p) => p.name).join(", ")}.${grey.length ? ` Scrutineering passed the ${grey.map((p) => p.name.toLowerCase()).join(" and ")}; the rivals' speed traps will be watching.` : ""}`);
+  }
   if (b.plays.length) lines.push(`Plays on: ${b.plays.map((p) => p.ref).join(", ")}. Race control and the rivals will be watching.`);
   if (b.pendingHearings) lines.push(`${b.pendingHearings} hearing${b.pendingHearings === 1 ? "" : "s"} pending in the stewards' room.`);
   return lines;

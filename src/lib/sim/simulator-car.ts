@@ -245,6 +245,12 @@ export interface SimulatorCar {
   setOvertakingRules?(rules: import('./overtaking-rules').OvertakingRules): void;
   /** Instantiate an AI opponent car of the exact same vehicle model & profile */
   createAiPeerCar?(): SimulatorCar;
+  /**
+   * The car's performance specification from the Paddock's engineering (performance-spec.ts): drag, downforce,
+   * power, grip and an aeroelastic rear wing, applied inside the physics. Null: the car as configured
+   */
+  setPerformanceSpec?(spec: Partial<import('./performance-spec').CarPerformanceSpec> | null): void;
+  performanceSpec?(): import('./performance-spec').CarPerformanceSpec;
   /** Attach loaded 3D track collider root */
   attachTrackRoot?(root: THREE.Object3D): void;
   /** Track limits: 'strict' (any excursion deletes the lap) or 'judged' by race control (`TrackLimitsMonitor`) */

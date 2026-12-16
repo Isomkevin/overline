@@ -59,6 +59,8 @@ export class WorkerAiField implements AiRace, WorkerRaceView {
   readonly worker: WorkerRaceView = this;
   /** The field's seed for the next start (a headless check replays one); unset, the worker draws one */
   seed: number | undefined = undefined;
+  /** Each AI car's performance spec by driver code (the Paddock's constructors), sent with the start */
+  specs: Record<string, Partial<import("../performance-spec").CarPerformanceSpec>> | undefined = undefined;
 
   private skillLevel: number;
   private race = 0;
@@ -166,6 +168,7 @@ export class WorkerAiField implements AiRace, WorkerRaceView {
       realism: { ...this.env.simRealism },
       seed: this.seed,
       drivers: this.drivers,
+      specs: this.specs,
     });
   }
 

@@ -1445,6 +1445,8 @@ export class DriveSession {
     // Controller input events where the browser has them (gamepad-events.ts), else polling as always
     setGamepadEvents(settings.gamepadEvents);
     let raceOverride: RaceOverride | null = null;
+    /** Engineer mode (a career round's Paddock): the player took the wheel from the AI driver with the autopilot key */
+    let engineerHandsOn = false;
     /** Watches a career round for the plays the Paddock adopted; renewed at every start of the round */
     let playWatch: PlayWatch | null = null;
     let playStartHeld = false;
@@ -1492,6 +1494,9 @@ export class DriveSession {
     };
     this.setRaceOverride = (override) => {
       raceOverride = override;
+      engineerHandsOn = false;
+      // Out of a career round the player's car is the car as configured again; in one, the team's spec
+      physics.setPerformanceSpec?.(override?.paddock?.playerSpec ?? null);
       newPlayWatch();
       // The spare field was built for the player's own race
       aiFieldSpare = null;
@@ -1774,6 +1779,8 @@ export class DriveSession {
     this.toggleAutopilot = () => {
       if (disposed || raceNow().kind === "mp" || coolDown.active) return;
       physics.aiAutopilot = !physics.aiAutopilot;
+      // In engineer mode the key is the one way to take the wheel, and to give it back
+      engineerHandsOn = !physics.aiAutopilot;
     };
     // A circuit switch remounts this component: its track and warm-up load again (the car models stay cached)
     assetProgress.reset(["track", "opponents", "shaders"]);
@@ -1951,11 +1958,16 @@ export class DriveSession {
       return peers;
     };
     /** A new AI field round the player's car, of the race setup's size, at the player's chosen skill */
-    const buildAiField = (car: SimulatorCar) =>
-      new AiOpponentField(track, car, driversNow(raceSetupNow().opponents), getTrackEnv(), {
+    const buildAiField = (car: SimulatorCar) => {
+      // A career round's cars are built to the Paddock's specs (performance-spec.ts): the player's team's on the
+      // player's car, each rival constructor's on its drivers' cars
+      car.setPerformanceSpec?.(raceOverride?.paddock?.playerSpec ?? null);
+      return new AiOpponentField(track, car, driversNow(raceSetupNow().opponents), getTrackEnv(), {
         skill: aiSkillNow(),
         peers: takeSparePeers(car),
+        specs: raceOverride?.paddock?.specs,
       });
+    };
     /**
      * The next race's grid slots, settled ahead on a throwaway AI car each, one per idle slice once the spare field is
      * built. A new field's AI cars are all alike, so the start then copies these settles (`settle-memo.ts`) instead of
@@ -2027,7 +2039,10 @@ export class DriveSession {
         // the worker's field is given the drivers outright when a clone races or the Overlord set the field (its own
         // roster has neither the clone nor the nemesis)
         const named = raceOverride?.drivers ?? (drivers.some((d) => d.cloneLaps || d.clonePlayer) || activePlanFor(trackId) ? drivers : undefined);
-        return new WorkerAiField(link, getTrackEnv(), car, drivers.length, aiSkillNow(), () => car.groundQuery ?? null, named);
+        car.setPerformanceSpec?.(raceOverride?.paddock?.playerSpec ?? null);
+        const wf = new WorkerAiField(link, getTrackEnv(), car, drivers.length, aiSkillNow(), () => car.groundQuery ?? null, named);
+        wf.specs = raceOverride?.paddock?.specs;
+        return wf;
       }
       const spare = aiFieldSpare;
       aiFieldSpare = null;
@@ -7530,7 +7545,10 @@ export class DriveSession {
       heldKeys.neutral = false;
       // The driver takes the car back from the autopilot with any device (the keys do it on key down): a pedal, the
       // stick, the touch steering pad or touch buttons. Not the wheel's rim, which its force feedback turns on its own.
-      if (driving && physics.aiAutopilot && !coolDown.active) {
+      // Engineer mode: from the lights the AI driver has the car, until the player takes it with the autopilot key
+      const engineerDrives = raceOverride?.paddock?.engineerMode === true && !engineerHandsOn && aiFieldOf(raceNow())?.phase === "racing";
+      if (engineerDrives && driving && !physics.aiAutopilot && !coolDown.active) physics.aiAutopilot = true;
+      if (driving && physics.aiAutopilot && !coolDown.active && !engineerDrives) {
         const pedal = Math.max(gamepadThrottle, gamepadBrake, touch?.throttle ?? 0, touch?.brake ?? 0);
         // The stick alone: a pad held at a slant would otherwise hand the car back as soon as the autopilot took it
         const stick = Math.abs(padStick ?? 0);

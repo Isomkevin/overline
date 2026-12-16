@@ -42,6 +42,7 @@
  * car quaternion). Wheel order everywhere: 0 LF, 1 RF, 2 LR, 3 RR.
  */
 
+import { NEUTRAL_SPEC, flexAoaLossDeg, sanitizeSpec, type CarPerformanceSpec } from '../performance-spec';
 import * as THREE from 'three';
 import { Lut, type LutPoints } from '../lut';
 import {
@@ -1764,6 +1765,14 @@ export class VehiclePhysics {
   public readonly damageGrip = new Float64Array([1, 1, 1, 1]);
   public readonly damageToeRad = new Float64Array(4);
   public damagePowerMult = 1;
+  /**
+   * The car's performance specification (performance-spec.ts): the Paddock's engineering, as drag, downforce, power,
+   * grip and an aeroelastic rear wing. Neutral by default: the car exactly as configured
+   */
+  public perfSpec: CarPerformanceSpec = { ...NEUTRAL_SPEC };
+  public setPerformanceSpec(spec: Partial<CarPerformanceSpec> | null): void {
+    this.perfSpec = sanitizeSpec(spec);
+  }
   public trackEvolution: TrackEvolutionSample = { ...DEFAULT_TRACK_EVOLUTION_SAMPLE };
   /** Per-wheel track-evolution grip multiplier and marble density in wheel order [LF, RF, LR, RR] */
   public readonly wheelEvoGrip: [number, number, number, number] = [1, 1, 1, 1];
@@ -4210,7 +4219,8 @@ export class VehiclePhysics {
           g.grip *
           this.wheelEvoGrip[i] *
           wet *
-          this.damageGrip[i];
+          this.damageGrip[i] *
+          this.perfSpec.gripMult;
 
         // Camber grip: leaning into the force direction (force opposes the slip)
         const forceSign = w.tanSlipAngle > 0 ? -1 : 1;
@@ -4975,8 +4985,8 @@ export class VehiclePhysics {
       turboDeficit *= gb.shiftTorqueFraction;
     }
     if (this.shiftTimer > 0 && tIceUncut > 0 && !downshifting) tIceUncut *= gb.shiftTorqueFraction;
-    if (tIce > 0) tIce *= this.damagePowerMult;
-    if (tIceUncut > 0) tIceUncut *= this.damagePowerMult;
+    if (tIce > 0) tIce *= this.damagePowerMult * this.perfSpec.powerMult;
+    if (tIceUncut > 0) tIceUncut *= this.damagePowerMult * this.perfSpec.powerMult;
     // The engine off: no combustion, and declutched from the driveline it drags nothing either
     if (this.electricOnly) {
       tIce = 0;
@@ -5310,7 +5320,7 @@ export class VehiclePhysics {
         const roomMaxNm = eRoomJ / Math.max(1e-6, ers.harvestEfficiency * h * omegaE);
         const roomHeadroomNm = Math.max(0, roomMaxNm - Math.max(0, -tK));
         const arbBoostShare = turbo && this.turbocharged ? Math.min(1, (1 + this.turboBoost) / (1 + turboSteadyBoost(turbo, rpm))) : 1;
-        const tIceCapNm = tCombustionMax * sparkShare * arbBoostShare * this.damagePowerMult;
+        const tIceCapNm = tCombustionMax * sparkShare * arbBoostShare * this.damagePowerMult * this.perfSpec.powerMult;
         const iceHeadroomNm = Math.max(0, tIceCapNm - tIce);
         const tArb = Math.min(mgukHeadroomNm, roomHeadroomNm, iceHeadroomNm) * arbWeight;
         if (tArb > 0) {
@@ -5892,12 +5902,15 @@ export class VehiclePhysics {
     const lag = this.wingAeroLag;
     const blend = lag.initialized ? alpha : 1;
     const flaps = this.openFlaps;
+    const spec = this.perfSpec;
+    const flexLoss = flexAoaLossDeg(spec.rearWingFlex, vF);
     for (let i = 0; i < this.wings.length; i++) {
       const wing = this.wings[i];
       const s = wing.spec;
       const rh = s.heightRef === 'front' ? this.rideFront : s.heightRef === 'rear' ? this.rideRear : hMean;
-      const aoa = s.name === 'VENTURI_FLOOR' ? rakeDeg : s.angleDeg + pitchDelta;
+      const aoa = s.name === 'VENTURI_FLOOR' ? rakeDeg : s.angleDeg + pitchDelta - (s.name === 'REAR_WING' ? flexLoss : 0);
       let cl = wing.aoaCl.evaluate(aoa) * wing.ghCl.evaluate(rh);
+      cl *= s.name === 'FRONT_WING' ? spec.frontDownforceMult : s.name === 'REAR_WING' ? spec.rearDownforceMult : 0.5 * (spec.frontDownforceMult + spec.rearDownforceMult);
       let cd = wing.aoaCd.evaluate(aoa) * wing.ghCd.evaluate(rh);
       if (s.name === 'VENTURI_FLOOR') cl *= floorRollMult;
       if (wing.yawCl) cl *= wing.yawCl.evaluate(yawDeg);
@@ -5934,7 +5947,7 @@ export class VehiclePhysics {
     const bodyFrontClA = wagnerAeroBlend(bodyFrontTarget, lag.bodyFrontClA);
     const bodyRearClA = wagnerAeroBlend(bodyRearTarget, lag.bodyRearClA);
     for (let axle = 0; axle < 2; axle++) {
-      const fd = q * (axle === 0 ? bodyFrontClA : bodyRearClA);
+      const fd = q * (axle === 0 ? bodyFrontClA : bodyRearClA) * (axle === 0 ? spec.frontDownforceMult : spec.rearDownforceMult);
       const z = axle === 0 ? a : -b;
       down += fd;
       if (axle === 0) front += fd;
@@ -5943,6 +5956,8 @@ export class VehiclePhysics {
       this.addForceAt(_f, _p);
     }
 
+    drag *= spec.dragMult;
+    dragMoment *= spec.dragMult;
     const dragMomentTarget = perElement ? dragMoment : drag * bodyY;
     lag.dragCdA += (drag - lag.dragCdA) * blend;
     lag.dragMomentCdAY += (dragMomentTarget - lag.dragMomentCdAY) * blend;
@@ -6007,19 +6022,21 @@ export class VehiclePhysics {
     let rear = q * (clA * (1 - balance) + dClARear * open + cool.clARear);
     let cdA = map.cdA * cdMult + dCdA * open + cool.cdA;
     // The wings' angle-of-attack offsets (body pitch included), split to the axles by their position
+    const spec = this.perfSpec;
+    const flexLoss = flexAoaLossDeg(spec.rearWingFlex, vF);
     for (const wing of this.wings) {
       const s = wing.spec;
-      const aoa = s.angleDeg + pitchDelta;
+      const aoa = s.angleDeg + pitchDelta - (s.name === 'REAR_WING' ? flexLoss : 0);
       const fd = q * wing.aoaCl.evaluate(aoa) * s.area;
       const share = clamp((s.positionZ + b) / L, 0, 1);
       front += fd * share;
       rear += fd * (1 - share);
       cdA += wing.aoaCd.evaluate(aoa) * s.area;
     }
-    front *= wake.frontDownforceMultiplier;
-    rear *= wake.rearDownforceMultiplier;
+    front *= wake.frontDownforceMultiplier * spec.frontDownforceMult;
+    rear *= wake.rearDownforceMultiplier * spec.rearDownforceMult;
     const speed = air.length();
-    const drag = 0.5 * this.airDensity * speed * speed * cdA * wake.dragMultiplier;
+    const drag = 0.5 * this.airDensity * speed * speed * cdA * wake.dragMultiplier * spec.dragMult;
     this.mapAeroFrontN += (front - this.mapAeroFrontN) * aeroLag(h, map.frontDelayS);
     this.mapAeroRearN += (rear - this.mapAeroRearN) * aeroLag(h, map.rearDelayS);
     this.mapAeroDragN += (drag - this.mapAeroDragN) * aeroLag(h, map.dragDelayS);

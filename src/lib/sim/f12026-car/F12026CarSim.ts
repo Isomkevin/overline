@@ -2036,6 +2036,15 @@ export class F12026CarSim implements SimulatorCar {
     return peer;
   }
 
+  /** The Paddock's engineering on this car (performance-spec.ts), inside the vehicle physics */
+  public setPerformanceSpec(spec: Partial<import('../performance-spec').CarPerformanceSpec> | null): void {
+    this.vehicle.setPerformanceSpec(spec);
+  }
+
+  public performanceSpec(): import('../performance-spec').CarPerformanceSpec {
+    return { ...this.vehicle.perfSpec };
+  }
+
   get overtakingRules(): OvertakingRules | undefined {
     return this.profile.hasDrs && this.rules !== 'none' ? this.rules : undefined;
   }

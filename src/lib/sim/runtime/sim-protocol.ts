@@ -120,6 +120,8 @@ export type RaceCommand =
       seed?: number;
       /** The field's own drivers (a career's rivals); absent: the game's (`aiDriversFor`) */
       drivers?: AiDriverDef[];
+      /** Each AI car's performance spec by driver code (the Paddock's constructors); absent: every car as configured */
+      specs?: Record<string, Partial<import("../performance-spec").CarPerformanceSpec>>;
     }
   | { type: "race"; op: "skill"; skill: number }
   | { type: "race"; op: "penalty"; seconds: number; dq?: boolean }

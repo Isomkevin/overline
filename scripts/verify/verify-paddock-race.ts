@@ -1,7 +1,8 @@
 /**
  * Checks that the Paddock and the car on track stay in sync (src/lib/paddock/paddock-race.ts, play-watch.ts and the
  * Paddock's catch-up):
- * - development reaches the race: each upgrade level above the base takes skill off the field's pace; reliability takes
+ * - development reaches the race: each upgrade level above the base is downforce, grip or power on the player's car (the
+ *   field's skill untouched); reliability takes
  *   a step off damage; nothing changes outside a career or with no save
  * - the plan is the active career's own (another career's plan for the same circuit is not)
  * - the plays watched on track: each counts only when the car did it (grid creep short of a jump, pit lane over the
@@ -38,7 +39,7 @@ function check(name: string, cond: boolean, detail = ""): void {
 }
 
 async function main() {
-  const { devEffect, devEffectLine, withPaddock, paddockBrief, recordPaddockRound, briefingPaddockLines, debriefPaddockLines, SKILL_PER_LEVEL } = await import("../../src/lib/paddock/paddock-race");
+  const { devEffect, devEffectLine, withPaddock, paddockBrief, recordPaddockRound, briefingPaddockLines, debriefPaddockLines, DEV_LEVEL_EFFECT } = await import("../../src/lib/paddock/paddock-race");
   const { PlayWatch } = await import("../../src/lib/paddock/play-watch");
   const { catchUp, savePaddock, loadPaddock, paddockPlanFor, prizeK } = await import("../../src/lib/paddock/paddock-state");
   const { JUMP_DISTANCE_M, JumpStartWatch } = await import("../../src/lib/sim/race-start");
@@ -49,13 +50,20 @@ async function main() {
 
   // ── Development on track ──
   const base = { aero: 1, mechanical: 1, power: 1, reliability: 1 };
-  check("base car: no effect", devEffect(base).skillDelta === 0 && devEffect(base).damageSteps === 0);
+  const { isNeutralSpec } = await import("../../src/lib/sim/performance-spec");
+  check("base car: no effect", isNeutralSpec(devEffect(base).spec) && devEffect(base).damageSteps === 0);
   const dev = { aero: 3, mechanical: 2, power: 2, reliability: 3 };
-  check("upgrades take skill off the field", devEffect(dev).skillDelta === -SKILL_PER_LEVEL * 4, String(devEffect(dev).skillDelta));
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  const sp = devEffect(dev).spec;
+  check(
+    "upgrades go on the car: two aero levels, one of grip, one of power",
+    near(sp.frontDownforceMult, DEV_LEVEL_EFFECT.aero.frontDownforceMult! ** 2) && near(sp.gripMult, DEV_LEVEL_EFFECT.mechanical.gripMult!) && near(sp.powerMult, DEV_LEVEL_EFFECT.power.powerMult!),
+    JSON.stringify(sp)
+  );
   check("reliability 3: one damage step", devEffect(dev).damageSteps === 1);
   check("reliability 5: two steps", devEffect({ ...base, reliability: 5 }).damageSteps === 2);
-  check("levels are capped at 5", devEffect({ aero: 99, mechanical: 1, power: 1, reliability: 1 }).skillDelta === -SKILL_PER_LEVEL * 4);
-  check("the line names the effect", /skill points slower/.test(devEffectLine(dev)) && /less damage/.test(devEffectLine(dev)));
+  check("levels are capped at 5", near(devEffect({ aero: 99, mechanical: 1, power: 1, reliability: 1 }).spec.rearDownforceMult, DEV_LEVEL_EFFECT.aero.rearDownforceMult! ** 4));
+  check("the line names the effect", /downforce \+3\.0%/.test(devEffectLine(dev)) && /less damage/.test(devEffectLine(dev)), devEffectLine(dev));
   check("no upgrades: the line says so", /No upgrades yet/.test(devEffectLine(base)));
   const plan: { aiSkill: number; damage: "off" | "reduced" | "full"; laps: number } = { aiSkill: 70, damage: "full", laps: 10 };
   check("no brief: the plan as it was", withPaddock(plan, null) === plan);
@@ -100,13 +108,12 @@ async function main() {
   check("plan: the active career's", paddockPlanFor("spa") === "One stop, softs late", String(paddockPlanFor("spa")));
   check("plan: none for another circuit", paddockPlanFor("monza") === null);
   const brief = paddockBrief("spa", "runA");
-  check("brief for the round", !!brief && brief.plan === "One stop, softs late" && brief.plays.length === 2 && brief.skillDelta === -8);
+  check("brief for the round", !!brief && brief.plan === "One stop, softs late" && brief.plays.length === 2 && near(brief.playerSpec.powerMult, sp.powerMult));
   check("no brief outside a career", paddockBrief("spa", null) === null);
   const tuned = withPaddock(plan, brief);
-  check("the field's skill drops by the upgrades", tuned.aiSkill === 62, String(tuned.aiSkill));
+  check("the field's skill is the career's: the speed is in the car", tuned.aiSkill === 70, String(tuned.aiSkill));
   check("damage: one step less", tuned.damage === "reduced");
   check("damage off stays off", withPaddock({ ...plan, damage: "off" as const }, brief).damage === "off");
-  check("skill never below 0", withPaddock({ ...plan, aiSkill: 3 }, brief).aiSkill === 0);
   check("briefing lines: upgrades and plays", briefingPaddockLines(brief!).some((l) => /START-1, PIT-1/.test(l)));
 
   // ── The start's creep ──
