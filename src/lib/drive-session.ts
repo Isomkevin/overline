@@ -350,6 +350,7 @@ import { withPlayerPit } from "@/lib/broadcast/player-pit";
 import { pitBoxIndex } from "@/lib/sim/pit/ai-pit";
 import { crewErrorText } from "@/lib/sim/pit/pit-crew";
 import { createPitBoxVisual } from "@/lib/render/pit-box-visual";
+import { createPitCrewVisual, crewColourFor, type PitCrewEntry } from "@/lib/render/pit-crew-visual";
 import { createPitGuideVisual } from "@/lib/render/pit-guide-visual";
 import { pitGuideWanted } from "@/lib/sim/pit/pit-guide";
 import { VrPresenter } from "@/lib/vr/vr-presenter";
@@ -2608,6 +2609,60 @@ export class DriveSession {
     let pitBoxVisual = pitStop.box ? createPitBoxVisual(pitStop.box) : null;
     let pitBoxShownIndex = pitStop.box?.index ?? -1;
     if (pitBoxVisual) scene.add(pitBoxVisual.group);
+    /**
+     * The pit cameras: while the autopilot (engineer mode) has the player's car and it stops, the broadcast's pit shots
+     * frame the stop, cut by what is happening: the box's front camera as it turns in, the gantry over the box and the
+     * crew's low side shot while they work, the shot from behind as it is released. A driver at the wheel keeps their
+     * own camera.
+     */
+    const pitCamFrom = new THREE.Vector3();
+    const pitCamAt = new THREE.Vector3();
+    const pitCamPt = { x: 0, y: 0, z: 0, tx: 0, tz: 1 };
+    const pitShotWanted = (): boolean => {
+      const st = physics.telemetry.pit?.state;
+      return Boolean(pitStop.box && pitStop.lane && physics.aiAutopilot && pitStop.enabled && (st === "boxing" || st === "service" || st === "release"));
+    };
+    const placePitCamera = (): boolean => {
+      const pit = physics.telemetry.pit;
+      const box = pitStop.box;
+      const lane = pitStop.lane;
+      if (!pit || !box || !lane || !pitShotWanted()) return false;
+      const st = pit.state;
+      const c = Math.cos(box.yawRad);
+      const sn = Math.sin(box.yawRad);
+      // The box's frame: x across (the garage side's sign from the lane's centre to the box), z along the car's nose
+      const lp = lane.pointAt(box.laneM, pitCamPt);
+      const garage = (box.x - lp.x) * c - (box.z - lp.z) * sn >= 0 ? 1 : -1;
+      const at = (lx: number, lz: number, ly: number, out: THREE.Vector3) => out.set(box.x + lx * c + lz * sn, box.y + ly, box.z - lx * sn + lz * c);
+      const carAt = physics.worldPosition;
+      const svc = pitStop.service;
+      const into = svc ? svc.elapsedS / Math.max(0.5, svc.plan.totalS) : 0;
+      if (st === "boxing") {
+        // In front of the box, low, the car coming at it down the lane
+        at(-garage * 2.2, 13, 1.5, pitCamFrom);
+        pitCamAt.set(carAt.x, carAt.y + 0.5, carAt.z);
+      } else if (st === "service" && into < 0.5) {
+        // The gantry over the box, looking down on the crew
+        at(garage * 3.6, -5.5, 7.5, pitCamFrom);
+        at(0, 0.4, 0.2, pitCamAt);
+      } else if (st === "service") {
+        // Low on the lane side, level with the front wheels
+        at(-garage * 6.5, 4.5, 1.3, pitCamFrom);
+        at(0, 0.6, 0.45, pitCamAt);
+      } else {
+        // From behind the box, the car pulling away
+        at(-garage * 2.5, -11, 2.2, pitCamFrom);
+        pitCamAt.set(carAt.x, carAt.y + 0.5, carAt.z);
+      }
+      camera.position.copy(pitCamFrom);
+      camera.lookAt(pitCamAt);
+      camera.updateMatrixWorld();
+      return true;
+    };
+    /** The crews at the boxes of the cars stopping (pit-crew-visual.ts), acting out their crew's plan */
+    const pitCrews = track.pitLane ? createPitCrewVisual() : null;
+    if (pitCrews) scene.add(pitCrews.group);
+    const pitCrewEntries: PitCrewEntry[] = [];
     /** The way into the player's box once the stop is called (pit-guide.ts), on its own setting; built on the first call */
     const pitGuide = createPitGuideVisual(track);
     scene.add(pitGuide.group);
@@ -5671,6 +5726,8 @@ export class DriveSession {
       engineer.answer(`Brake balance ${pct}.`, now);
       return `Brake balance ${pct}%`;
     };
+    // `?profile`: the pit wall's orders given by a script, as its buttons give them (a stop called on the radio)
+    if (profiling) (window as unknown as { __lcPitWall?: unknown }).__lcPitWall = (o: PitWallOrder) => pitWallOrder(o);
     const askPitWall = (question: string) => {
       if (!pitWall || disposed || settings.audio.raceEngineer === "off") return;
       pitWallAbort?.abort();
@@ -8150,6 +8207,29 @@ export class DriveSession {
         }
         // Wherever the player can stop: practice and an AI race (not online, where `enabled` is off)
         pitBoxVisual?.update(t.pit, pitStop.enabled, nowMs / 1000);
+        // The crews at work: the player's (its plan from the page's crew) and the field's (from the race's rows)
+        if (pitCrews && pitStop.lane) {
+          pitCrewEntries.length = 0;
+          const boxes = pitStop.lane.boxes;
+          const svc = pitStop.service;
+          if (pitStop.box && t.pit?.state && t.pit.state !== "racing" && t.pit.state !== "called") {
+            pitCrewEntries.push({ key: "YOU", box: pitStop.box, state: t.pit.state, plan: svc?.plan ?? null, elapsedS: svc?.elapsedS ?? 0, colour: "#ccff00" });
+          }
+          for (const r of t.race?.standings ?? []) {
+            if (r.isPlayer || r.pitBoxIndex === undefined) continue;
+            const box = boxes[r.pitBoxIndex];
+            if (!box) continue;
+            pitCrewEntries.push({
+              key: r.driverCode,
+              box,
+              state: r.pitState,
+              plan: r.pitBox?.plan ?? null,
+              elapsedS: r.pitBox?.elapsedS ?? 0,
+              colour: /^#[0-9a-f]{6}$/i.test(r.teamColorHex) ? r.teamColorHex : crewColourFor(r.pitBoxIndex),
+            });
+          }
+          pitCrews.update(pitCrewEntries, dtSeconds);
+        }
         pitGuide.update({
           wanted: settingsNow.pitGuide && pitStop.enabled && appPhaseNow === "driving" && pitGuideWanted(t.pit),
           lane: pitStop.lane,
@@ -8838,7 +8918,7 @@ export class DriveSession {
       const inVr = renderer.xr.isPresenting;
       // In a headset always the driver's seat: a camera that moves the head for the player makes them sick
       const mode: CameraMode =
-        inVr ? "cockpit" : inMenu || podium.playing || preRaceShow.playing || startShot.active ? "chase" : (clipRun?.cameraMode ?? cameraOverride ?? settings.camera ?? DEFAULT_DRIVING_CAMERA);
+        inVr ? "cockpit" : inMenu || podium.playing || preRaceShow.playing || startShot.active || pitShotWanted() ? "chase" : (clipRun?.cameraMode ?? cameraOverride ?? settings.camera ?? DEFAULT_DRIVING_CAMERA);
       const view = CAMERA_MODES[mode];
       const lc26Cams = carRig.getCameraAnchors();
       const carFovDeg = lc26Cams ? lc26Cams.cockpit.fovDeg : FALLBACK_COCKPIT_FOV_DEG;
@@ -9201,7 +9281,7 @@ export class DriveSession {
         // Handed back: the drive's camera starts over where the player sits, as after the show
         if (startShotWas && !startFilmed) cameraRig.reset();
         startShotWas = startFilmed;
-        const showCamera = placeShowCamera() || startFilmed || podium.placeCamera(camera, podiumView) || placeShowroom();
+        const showCamera = placeShowCamera() || startFilmed || podium.placeCamera(camera, podiumView) || placeShowroom() || placePitCamera();
         // The camera effects at speed: the views on the car (and the chase cameras if asked), never in a headset, on three
         // screens or in the shows; all zero leaves every view and the post chain as they were
         const feelSettings = settingsNow.cameraFeel;
@@ -10384,6 +10464,7 @@ export class DriveSession {
       windscreenWater.dispose();
       virtualMirror.dispose();
       pitBoxVisual?.dispose();
+      pitCrews?.dispose();
       pitGuide.dispose();
       floorSparks.dispose();
       ultraParticles?.dispose();

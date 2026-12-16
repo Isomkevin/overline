@@ -5368,6 +5368,7 @@ export class AiOpponentField implements AiRace {
                 }
               : undefined,
           pitState: (c.pitRun?.machine.state ?? (c.pitWant || (c.isPlayer && this.playerPitCall) ? 'called' : undefined)) as PitState | undefined,
+          pitBoxIndex: c.pitRun ? c.pitBox : undefined,
         };
       }),
       // polish:B each row's place on the grid (classify keeps the order it is given)

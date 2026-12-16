@@ -335,8 +335,9 @@ export interface RaceStandingEntry {
     box?: number;
     plan?: import("@/lib/sim/pit/pit-crew").ServicePlan;
   };
-  /** Where its pit stop stands (pit/pit-machine.ts), when it has one under way or called */
+  /** Where its pit stop stands (pit/pit-machine.ts), when it has one under way or called, and its box */
   pitState?: import("@/lib/sim/pit/pit-machine").PitState;
+  pitBoxIndex?: number;
   /** The highest speed reached so far this race (km/h): public timing's speed trap (an AI field's race) */
   speedTrapKmh?: number;
   /** The vehicle model the car drives (`VehicleModelId`), where the race knows it: the HUD's picture and name of it */

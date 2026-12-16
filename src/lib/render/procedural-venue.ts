@@ -43,6 +43,11 @@ export interface ProceduralVenueOptions {
   startS: number;
   /** Fewer trees on a weak device */
   light?: boolean;
+  /**
+   * The circuit's pit lane (sim/pit/pit-lane.ts), a generated circuit's: its pit wall, its painted lines and boxes, and
+   * the pit building behind the boxes, on the lane's own side
+   */
+  pitLane?: Pick<import("@/lib/sim/pit/pit-lane").PitLaneModel, "pointAt" | "lengthM" | "leaveM" | "rejoinM" | "limitStartM" | "limitEndM" | "boxes">;
 }
 
 /** mulberry32, from the circuit id's hash */
@@ -220,6 +225,102 @@ function crownGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+/**
+ * A generated circuit's pit lane, drawn (its surface is the run-off's asphalt, sim/trackgen/generate.ts): the pit wall
+ * between the road and the lane, a solid one for Object Detection; the lane's edge lines and the limit lines across it;
+ * every box painted. Lines are thin quads a few centimetres over the lane, at its own height.
+ */
+function pitLaneScenery(
+  lane: NonNullable<ProceduralVenueOptions["pitLane"]>,
+  samples: readonly TrackSamplePoint[],
+  concrete: Builder,
+  colliders: VenueColliders,
+  group: THREE.Group
+): void {
+  const HALF = 3.5;
+  const pt = { x: 0, y: 0, z: 0, tx: 0, tz: 1 };
+  const mid = lane.boxes[Math.floor(lane.boxes.length / 2)];
+  const mp = lane.pointAt(mid.laneM, { ...pt });
+  // The side the garages are on: from the lane's centre to the boxes (+1 right of the lane's direction)
+  const garage = (mid.x - mp.x) * -mp.tz + (mid.z - mp.z) * mp.tx >= 0 ? 1 : -1;
+  const roadDist = (x: number, z: number) => {
+    let best = Infinity;
+    for (const c of samples) best = Math.min(best, Math.hypot(c.position.x - x, c.position.z - z) - c.width / 2);
+    return best;
+  };
+  // The pit wall: 4 m blocks along the lane's road side, where it runs beside the road clear of it
+  for (let m = lane.limitStartM; m < lane.limitEndM - 4; m += 4) {
+    const a = lane.pointAt(m, { ...pt });
+    const b = lane.pointAt(m + 4, { ...pt });
+    const off = -garage * (HALF + 0.9);
+    const ax = a.x - a.tz * off, az = a.z + a.tx * off;
+    const bx = b.x - b.tz * off, bz = b.z + b.tx * off;
+    const cx = (ax + bx) / 2, cz = (az + bz) / 2;
+    if (roadDist(cx, cz) < 1.2) continue;
+    const yaw = Math.atan2(-(bz - az), bx - ax);
+    const y = (a.y + b.y) / 2;
+    addBox(concrete, cx, y + 0.55, cz, Math.hypot(bx - ax, bz - az) + 0.02, 1.1, 0.5, yaw);
+    colliders.boxes.push({ cx, cz, sx: Math.hypot(bx - ax, bz - az), sz: 0.5, yaw, y0: y, y1: y + 1.1 });
+  }
+  // Painted lines: the lane's edges and the limit lines across it, white; each box in yellow
+  const lines: THREE.BufferGeometry[] = [];
+  const boxPaint: THREE.BufferGeometry[] = [];
+  const quad = (out: THREE.BufferGeometry[], x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, w: number) => {
+    const dx = x1 - x0, dz = z1 - z0;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = (-dz / len) * (w / 2), nz = (dx / len) * (w / 2);
+    const g = new THREE.BufferGeometry();
+    const lift = 0.035;
+    g.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(
+        [x0 - nx, y0 + lift, z0 - nz, x0 + nx, y0 + lift, z0 + nz, x1 + nx, y1 + lift, z1 + nz, x1 - nx, y1 + lift, z1 - nz],
+        3
+      )
+    );
+    g.setAttribute("normal", new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+    g.setIndex([0, 2, 1, 0, 3, 2]);
+    out.push(g);
+  };
+  for (const side of [-1, 1]) {
+    for (let m = lane.leaveM; m < lane.rejoinM - 2; m += 2) {
+      const a = lane.pointAt(m, { ...pt });
+      const b = lane.pointAt(m + 2, { ...pt });
+      const o = side * HALF;
+      quad(lines, a.x - a.tz * o, a.y, a.z + a.tx * o, b.x - b.tz * o, b.y, b.z + b.tx * o, 0.25);
+    }
+  }
+  for (const m of [lane.limitStartM, lane.limitEndM]) {
+    const a = lane.pointAt(m, { ...pt });
+    quad(lines, a.x + a.tz * HALF, a.y, a.z - a.tx * HALF, a.x - a.tz * HALF, a.y, a.z + a.tx * HALF, 0.4);
+  }
+  for (const b of lane.boxes) {
+    const c = Math.cos(b.yawRad), s = Math.sin(b.yawRad);
+    const P = (lx: number, lz: number): [number, number] => [b.x + lx * c + lz * s, b.z - lx * s + lz * c];
+    const corners: [number, number][] = [P(-1.6, -3), P(1.6, -3), P(1.6, 3), P(-1.6, 3)];
+    for (let i = 0; i < 4; i++) {
+      const [x0, z0] = corners[i];
+      const [x1, z1] = corners[(i + 1) % 4];
+      quad(boxPaint, x0, b.y, z0, x1, b.y, z1, 0.2);
+    }
+    const [sx0, sz0] = P(-1.3, 2.2);
+    const [sx1, sz1] = P(1.3, 2.2);
+    quad(boxPaint, sx0, b.y, sz0, sx1, b.y, sz1, 0.3);
+  }
+  const paint = (parts: THREE.BufferGeometry[], colour: number, name: string) => {
+    if (!parts.length) return;
+    const geo = mergeGeometries(parts, false);
+    for (const g of parts) g.dispose();
+    if (!geo) return;
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colour, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    mesh.name = name;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  };
+  paint(lines, 0xeeeeee, "Venue_PitLaneLines");
+  paint(boxPaint, 0xf5c518, "Venue_PitBoxes");
+}
+
 export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
   const group = new THREE.Group();
   group.name = "OverlineProceduralVenue";
@@ -317,9 +418,31 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
 
   // The pit building and the main grandstand face each other across the start straight
   const startS = Number.isFinite(o.startS) ? o.startS : 0;
-  const pitSide = rng() < 0.5 ? -1 : 1;
-  for (const len of [180, 140, 100, 70]) {
-    const p = place(startS + 30, pitSide, len, 16, 14);
+  const lane = o.pitLane && o.pitLane.boxes.length ? o.pitLane : null;
+  // With a pit lane: the building stands behind its boxes, the whole row of them, on the lane's side
+  let pitSide = rng() < 0.5 ? -1 : 1;
+  let pitS = startS + 30;
+  let pitLens = [180, 140, 100, 70];
+  let pitGap = 14;
+  if (lane) {
+    const mid = lane.boxes[Math.floor(lane.boxes.length / 2)];
+    let best = Infinity;
+    for (const c of samples) {
+      const d = (c.position.x - mid.x) ** 2 + (c.position.z - mid.z) ** 2;
+      if (d < best) {
+        best = d;
+        pitS = c.s;
+        pitSide = (mid.x - c.position.x) * c.binormal.x + (mid.z - c.position.z) * c.binormal.z >= 0 ? 1 : -1;
+      }
+    }
+    const span = Math.abs(lane.boxes[lane.boxes.length - 1].laneM - lane.boxes[0].laneM) + 12;
+    pitS = (lane.boxes[0].laneM + lane.boxes[lane.boxes.length - 1].laneM) / 2 - mid.laneM + pitS;
+    pitLens = [span, span * 0.8, 70];
+    pitGap = 0.4;
+    pitLaneScenery(lane, samples, concrete, colliders, group);
+  }
+  for (const len of pitLens) {
+    const p = place(pitS, pitSide, len, 16, pitGap);
     if (!p) continue;
     const { centre, away, yaw, fwd, roadY } = p;
     // Its floor at the pit lane's level, its walls down into the ground under it

@@ -1337,6 +1337,7 @@ export function buildCircuitScene(
         avoid,
         startS: pole && Number.isFinite(pole.s) ? pole.s : 0,
         light: mobileClassGpu(),
+        pitLane: track.pitLane ?? undefined,
       })
     );
 
