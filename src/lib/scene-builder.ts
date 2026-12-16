@@ -1238,6 +1238,8 @@ export function buildCircuitScene(
   // A generated circuit keeps its own sponsor-board barriers on the wall line: the trackside gives them a footing. Its
   // land is built first (procedural-terrain.ts), so its walls reach down to the ground beside them
   const realTrackside = hasTracksideData(samples);
+  // A generated circuit's garages stand on the wall line behind its pit boxes (procedural-venue.ts): no barrier there
+  const garageWall = proceduralOnly ? garageWallOf(track) : null;
   const generatedLand =
     realTrackside && proceduralOnly
       ? buildProceduralLand({
@@ -1257,6 +1259,7 @@ export function buildCircuitScene(
       wallStyle: proceduralOnly ? "footing" : "concrete",
       accent: proceduralOnly ? accentFor(track.id ?? `${track.totalLengthM}`) : undefined,
       groundAt: generatedLand?.heightAt,
+      openWall: garageWall ?? undefined,
     });
     fallbackGroup.add(trackside);
   } else fallbackGroup.add(runoffMesh);
@@ -1373,6 +1376,7 @@ export function buildCircuitScene(
       const dist0 = s0.s;
       const dist1 = i + 1 < n ? s1.s : track.totalLengthM;
       for (const side of [-1, 1]) {
+        if (garageWall?.(s0, side)) continue;
         const out0 = wallOuterAt(s0, side);
         const out1 = wallOuterAt(s1, side);
         const isOutsideCorner = (side === -1 && s0.curvature > 0.004) || (side === 1 && s0.curvature < -0.004);
@@ -1772,7 +1776,7 @@ export function buildCircuitScene(
       if (trackside) {
         fallbackGroup.remove(trackside);
         trackside.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-        trackside = buildF1Trackside({ samples, light: mobileClassGpu(), wallStyle: "concrete", groundAt: land.heightAt });
+        trackside = buildF1Trackside({ samples, light: mobileClassGpu(), wallStyle: "concrete", groundAt: land.heightAt, openWall: garageWall ?? undefined });
         fallbackGroup.add(trackside);
         trackside.updateMatrixWorld(true);
       }
@@ -1798,3 +1802,28 @@ export function buildCircuitScene(
   };
 }
 
+
+/**
+ * A generated circuit's garage row: the side of the lap its pit boxes are on and the stretch of the lap they cover (2 m
+ * either side of the bays, procedural-venue.ts `GARAGE_BAY_M` wide each), where the wall line is the garages' fronts.
+ * Null for a circuit without a pit lane.
+ */
+function garageWallOf(track: { pitLane?: import("@/lib/sim/pit/pit-lane").PitLaneModel | null; totalLengthM: number; samples: readonly TrackSamplePoint[] }): ((s: TrackSamplePoint, side: number) => boolean) | null {
+  const lane = track.pitLane;
+  if (!lane || lane.boxes.length === 0) return null;
+  const mid = lane.boxes[Math.floor(lane.boxes.length / 2)];
+  let best = Infinity;
+  let side = 1;
+  for (const c of track.samples) {
+    const d = (c.position.x - mid.x) ** 2 + (c.position.z - mid.z) ** 2;
+    if (d < best) {
+      best = d;
+      side = (mid.x - c.position.x) * c.binormal.x + (mid.z - c.position.z) * c.binormal.z >= 0 ? 1 : -1;
+    }
+  }
+  const L = track.totalLengthM;
+  const a = lane.trackSAt(lane.boxes[0].laneM) - 6;
+  const b = lane.trackSAt(lane.boxes[lane.boxes.length - 1].laneM) + 6;
+  const span = (((b - a) % L) + L) % L;
+  return (s, sd) => sd === side && (((s.s - a) % L) + L) % L <= span;
+}

@@ -334,6 +334,8 @@ export interface RaceStandingEntry {
     /** Its box (index into the lane's boxes) and the crew's plan for the stop (pit/pit-crew.ts): what its crew's figures act out */
     box?: number;
     plan?: import("@/lib/sim/pit/pit-crew").ServicePlan;
+    /** The tyres going on */
+    compound?: TireCompound;
   };
   /** Where its pit stop stands (pit/pit-machine.ts), when it has one under way or called, and its box */
   pitState?: import("@/lib/sim/pit/pit-machine").PitState;

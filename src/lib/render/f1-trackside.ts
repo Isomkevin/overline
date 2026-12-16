@@ -40,6 +40,11 @@ export interface F1TracksideOptions {
    * as a retaining wall to the ground, not over a gap
    */
   groundAt?: (x: number, z: number) => number;
+  /**
+   * Where the wall line is the garages' fronts (a generated circuit's pit lane: procedural-venue.ts draws the garages
+   * there): no barrier, footing or fence on that side of that sample
+   */
+  openWall?: (s: TrackSamplePoint, side: number) => boolean;
 }
 
 /** Whether a circuit's samples carry the run-off and wall widths this needs */
@@ -461,15 +466,16 @@ export function buildF1Trackside(o: F1TracksideOptions): THREE.Group {
     addBand(strips.kerbBevel, samples, side, (s) => edge(s) - 0.12, (s) => edge(s) + (kerbW(s) > 0 ? 0.18 : -0.12), (s) => (kerbW(s) > 0 ? 0.02 : 0), 2, 0, 0.05);
     addBand(strips.kerbTop, samples, side, (s) => edge(s) + 0.18, (s) => edge(s) + kerbW(s), () => 0.04, 2, 0, 0.3);
 
+    const walled = (s: TrackSamplePoint) => !o.openWall?.(s, side);
     if (o.wallStyle === "footing") {
       // A footing behind the circuit's own barrier: its face just behind the boards, from under their foot into the ground
-      addWall(strips.wallFace, samples, side, (s) => wall(s) + 0.06, -1.6, -0.02, 4, () => true, 1, footAt);
-      addWall(strips.wallBack, samples, side, (s) => wall(s) + 0.3, -1.6, -0.02, 4, () => true, -1, footAt);
+      addWall(strips.wallFace, samples, side, (s) => wall(s) + 0.06, -1.6, -0.02, 4, walled, 1, footAt);
+      addWall(strips.wallBack, samples, side, (s) => wall(s) + 0.3, -1.6, -0.02, 4, walled, -1, footAt);
     } else {
       // Barriers: painted concrete 1.05 m high on the wall line, down into the ground below it
-      addWall(strips.wallFace, samples, side, wall, -1.4, 1.05, 4, () => true, 1, footAt);
-      addWall(strips.wallBack, samples, side, (s) => wall(s) + 0.6, -1.4, 1.05, 4, () => true, -1, footAt);
-      addBand(strips.wallTop, samples, side, wall, (s) => wall(s) + 0.6, () => 1.05, 4);
+      addWall(strips.wallFace, samples, side, wall, -1.4, 1.05, 4, walled, 1, footAt);
+      addWall(strips.wallBack, samples, side, (s) => wall(s) + 0.6, -1.4, 1.05, 4, walled, -1, footAt);
+      if (!o.openWall) addBand(strips.wallTop, samples, side, wall, (s) => wall(s) + 0.6, () => 1.05, 4);
     }
     // Energy-absorbing blocks in front of the wall where a gravel trap points cars at it
     const gravelHere = (s: TrackSamplePoint) => gravelOf(s, side) > 0.5;
@@ -477,8 +483,8 @@ export function buildF1Trackside(o: F1TracksideOptions): THREE.Group {
     addBand(strips.blocks, samples, side, (s) => wall(s) - 1.1, (s) => (gravelHere(s) ? wall(s) : wall(s) - 1.1), () => 1.0, 3, 0, 0.5);
     // Debris fence above the wall
     const fenceFoot = o.wallStyle === "footing" ? 2.1 : 1.05;
-    if (!o.light) addWall(strips.wallTop, samples, side, (s) => wall(s) + 0.3, fenceFoot + 3.1, fenceFoot + 3.2, 4);
-    if (!o.light) addWall(strips.fence, samples, side, (s) => wall(s) + 0.3, fenceFoot, fenceFoot + 3.15, 1);
+    if (!o.light) addWall(strips.wallTop, samples, side, (s) => wall(s) + 0.3, fenceFoot + 3.1, fenceFoot + 3.2, 4, walled);
+    if (!o.light) addWall(strips.fence, samples, side, (s) => wall(s) + 0.3, fenceFoot, fenceFoot + 3.15, 1, walled);
   }
 
   const asphaltMap = runoffAsphaltTexture();

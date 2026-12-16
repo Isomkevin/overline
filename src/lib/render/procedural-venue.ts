@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { TrackSamplePoint } from "@/types/f1";
+import type { PitBox } from "@/lib/sim/pit/pit-lane";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
 /**
  * Overline: the scenery of a circuit that has no 3D model of its own (the generated circuits: lib/trackgen), drawn
@@ -319,6 +321,120 @@ function pitLaneScenery(
   };
   paint(lines, 0xeeeeee, "Venue_PitLaneLines");
   paint(boxPaint, 0xf5c518, "Venue_PitBoxes");
+  // (`garage` is + to the right of the lane's direction; a box's frame has +X to its left)
+  garages(lane, -garage, group);
+}
+
+/** A garage bay's depth from the wall line, its height (m) */
+const GARAGE_DEPTH_M = 9;
+const GARAGE_H_M = 5;
+/** The garages' fronts this far past the boxes' centres (sim/trackgen/generate.ts `PIT_GARAGE_PAST_BOX_M`) */
+const GARAGE_FRONT_M = 7;
+
+/**
+ * The garages behind the boxes, one bay a box, open to the lane: an epoxy floor, the team's colour on the back wall and
+ * the fascia over the door, white dividers, a ceiling of light strips, tyres stacked in their blankets, tool trolleys
+ * and a timing screen on the back wall. Beside the lane on the pit wall, a team's stand every third box: a raised
+ * platform under a canopy, its bank of screens. One mesh of vertex-coloured boxes and one of lit panels.
+ */
+function garages(lane: NonNullable<ProceduralVenueOptions["pitLane"]>, garageSide: number, group: THREE.Group): void {
+  const solid: THREE.BufferGeometry[] = [];
+  const lit: THREE.BufferGeometry[] = [];
+  const col = new THREE.Color();
+  const boxes = lane.boxes;
+  let spacing = Infinity;
+  for (let i = 1; i < boxes.length; i++) spacing = Math.min(spacing, Math.abs(boxes[i].laneM - boxes[i - 1].laneM));
+  const bayW = Math.min(8, Number.isFinite(spacing) ? spacing : 7);
+  const TEAM = ["#2b6cff", "#ff7a1a", "#1fd1a0", "#c8c8c8", "#e0213a", "#a66bff", "#ffd21f", "#5ad1ff", "#ff5fa2", "#7bd389"];
+  /** A box in the bay's frame (x across from the box toward the garages, z along the lane), coloured */
+  const part = (out: THREE.BufferGeometry[], b: PitBox, x: number, y: number, z: number, sx: number, sy: number, sz: number, colour: THREE.ColorRepresentation, round = 0) => {
+    const g = round > 0 ? new RoundedBoxGeometry(sx, sy, sz, 2, round).toNonIndexed() : new THREE.BoxGeometry(sx, sy, sz).toNonIndexed();
+    g.deleteAttribute("uv");
+    col.set(colour);
+    const n = g.getAttribute("position").count;
+    const c = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) (c[i * 3] = col.r), (c[i * 3 + 1] = col.g), (c[i * 3 + 2] = col.b);
+    g.setAttribute("color", new THREE.BufferAttribute(c, 3));
+    const cos = Math.cos(b.yawRad), sin = Math.sin(b.yawRad);
+    const lx = x * garageSide;
+    g.rotateY(b.yawRad);
+    g.translate(b.x + lx * cos + z * sin, b.y + y, b.z - lx * sin + z * cos);
+    out.push(g);
+  };
+  const tyre = (b: PitBox, x: number, z: number, y: number, blanket: string) => {
+    const t = new THREE.CylinderGeometry(0.36, 0.36, 0.36, 18).toNonIndexed();
+    t.deleteAttribute("uv");
+    const n = t.getAttribute("position").count;
+    const c = new Float32Array(n * 3);
+    const bc = new THREE.Color(blanket).multiplyScalar(0.55);
+    const pos = t.getAttribute("position");
+    for (let i = 0; i < n; i++) {
+      // the blanket's colour round the tread, the black sidewall's showing top and bottom
+      const top = Math.abs(pos.getY(i)) > 0.17 && Math.hypot(pos.getX(i), pos.getZ(i)) < 0.3;
+      const cc = top ? new THREE.Color(0x111214) : bc;
+      (c[i * 3] = cc.r), (c[i * 3 + 1] = cc.g), (c[i * 3 + 2] = cc.b);
+    }
+    t.setAttribute("color", new THREE.BufferAttribute(c, 3));
+    const cos = Math.cos(b.yawRad), sin = Math.sin(b.yawRad);
+    const lx = x * garageSide;
+    t.translate(b.x + lx * cos + z * sin, b.y + y, b.z - lx * sin + z * cos);
+    solid.push(t);
+  };
+  for (const b of boxes) {
+    const team = TEAM[b.index % TEAM.length];
+    const front = GARAGE_FRONT_M;
+    const back = front + GARAGE_DEPTH_M;
+    const mid = (front + back) / 2;
+    const half = bayW / 2;
+    // floor, ceiling, back wall (dark above the team's band), the fascia over the door in the team's colour
+    part(solid, b, mid, 0.03, 0, GARAGE_DEPTH_M, 0.06, bayW, 0xcfd3d9);
+    part(solid, b, mid, GARAGE_H_M + 0.15, 0, GARAGE_DEPTH_M + 0.4, 0.3, bayW + 0.2, 0x2a2d33);
+    part(solid, b, back, 1.4, 0, 0.2, 2.8, bayW, team);
+    part(solid, b, back, 2.8 + (GARAGE_H_M - 2.8) / 2, 0, 0.2, GARAGE_H_M - 2.8, bayW, 0x1d2026);
+    part(solid, b, front - 0.1, GARAGE_H_M - 0.35, 0, 0.3, 0.7, bayW, team);
+    part(solid, b, front - 0.26, GARAGE_H_M - 0.35, 0, 0.02, 0.18, bayW * 0.7, 0xf2f3f5);
+    // the dividers between bays
+    part(solid, b, mid, GARAGE_H_M / 2, -half, GARAGE_DEPTH_M, GARAGE_H_M, 0.2, 0xe6e8eb);
+    part(solid, b, mid, GARAGE_H_M / 2, half, GARAGE_DEPTH_M, GARAGE_H_M, 0.2, 0xe6e8eb);
+    // light strips in the ceiling, the timing screen on the back wall
+    for (const z of [-half * 0.55, 0, half * 0.55]) part(lit, b, mid, GARAGE_H_M - 0.02, z, GARAGE_DEPTH_M * 0.8, 0.04, 0.22, 0xffffff);
+    part(solid, b, back - 0.15, 2.3, 0, 0.1, 1.0, 1.8, 0x0d0f12);
+    part(lit, b, back - 0.21, 2.3, 0, 0.02, 0.86, 1.66, 0x6fd3ff);
+    // tyres in their blankets, stacked four high in the back corners; tool trolleys along the dividers
+    for (const z of [-half + 0.7, half - 0.7]) for (let k = 0; k < 4; k++) tyre(b, back - 0.8, z, 0.2 + k * 0.38, team);
+    for (const z of [-half + 0.55, half - 0.55]) {
+      part(solid, b, front + 3.2, 0.5, z, 1.3, 0.95, 0.55, 0xc7282e, 0.03);
+      part(solid, b, front + 3.2, 0.98, z, 1.32, 0.04, 0.58, 0x2a2d33);
+    }
+    // a spare front wing on its stand, and the crew's bench
+    part(solid, b, front + 6.2, 0.75, 0, 0.5, 0.06, 1.8, 0x15171c);
+    part(solid, b, front + 6.2, 0.38, 0, 0.12, 0.75, 0.12, 0x8a919c);
+    part(solid, b, back - 1.9, 0.45, half - 1.8, 0.5, 0.9, 1.6, 0x3a3e46, 0.05);
+    // the pit wall's stands, every third box, on the far side of the lane: a raised platform, a canopy, the screens
+    if (b.index % 3 === 1) {
+      const wx = -(3.2 + 3.5 + 0.9);
+      part(solid, b, wx, 0.6, 0, 1.4, 1.2, 3.6, 0x30343b);
+      part(solid, b, wx, 2.9, 0, 1.8, 0.12, 4.0, 0x1b1f27);
+      for (const z of [-1.8, 1.8]) part(solid, b, wx - 0.6, 1.8, z, 0.1, 2.2, 0.1, 0x8a919c);
+      part(solid, b, wx + 0.35, 1.85, 0, 0.08, 0.55, 3.0, 0x0d0f12);
+      part(lit, b, wx + 0.31, 1.85, 0, 0.01, 0.45, 2.9, 0x7fe0ff);
+      part(solid, b, wx, 2.7, 0, 1.82, 0.16, 4.02, team);
+    }
+  }
+  const mesh = (parts: THREE.BufferGeometry[], material: THREE.Material, name: string) => {
+    if (!parts.length) return;
+    const geo = mergeGeometries(parts, false);
+    for (const g of parts) g.dispose();
+    if (!geo) return;
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, material);
+    m.name = name;
+    m.castShadow = name !== "Venue_GarageLights";
+    m.receiveShadow = true;
+    group.add(m);
+  };
+  mesh(solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.08 }), "Venue_Garages");
+  mesh(lit, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }), "Venue_GarageLights");
 }
 
 export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
@@ -438,7 +554,8 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
     const span = Math.abs(lane.boxes[lane.boxes.length - 1].laneM - lane.boxes[0].laneM) + 12;
     pitS = (lane.boxes[0].laneM + lane.boxes[lane.boxes.length - 1].laneM) / 2 - mid.laneM + pitS;
     pitLens = [span, span * 0.8, 70];
-    pitGap = 0.4;
+    // behind the garages (`GARAGE_DEPTH_M`), its glass band over their roofs
+    pitGap = GARAGE_DEPTH_M + 0.6;
     pitLaneScenery(lane, samples, concrete, colliders, group);
   }
   for (const len of pitLens) {

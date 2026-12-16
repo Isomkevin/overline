@@ -5365,6 +5365,7 @@ export class AiOpponentField implements AiRace {
                   totalS: c.pitRun.serviceTotalS,
                   box: c.pitBox,
                   plan: c.pitRun.plan ?? undefined,
+                  compound: c.pitRun.order.compound,
                 }
               : undefined,
           pitState: (c.pitRun?.machine.state ?? (c.pitWant || (c.isPlayer && this.playerPitCall) ? 'called' : undefined)) as PitState | undefined,

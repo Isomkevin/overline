@@ -350,6 +350,7 @@ import { withPlayerPit } from "@/lib/broadcast/player-pit";
 import { pitBoxIndex } from "@/lib/sim/pit/ai-pit";
 import { crewErrorText } from "@/lib/sim/pit/pit-crew";
 import { createPitBoxVisual } from "@/lib/render/pit-box-visual";
+import type { PitBox } from "@/lib/sim/pit/pit-lane";
 import { createPitCrewVisual, crewColourFor, type PitCrewEntry } from "@/lib/render/pit-crew-visual";
 import { createPitGuideVisual } from "@/lib/render/pit-guide-visual";
 import { pitGuideWanted } from "@/lib/sim/pit/pit-guide";
@@ -2617,45 +2618,85 @@ export class DriveSession {
      */
     const pitCamFrom = new THREE.Vector3();
     const pitCamAt = new THREE.Vector3();
+    const pitCamPos = new THREE.Vector3();
+    const pitCamLook = new THREE.Vector3();
     const pitCamPt = { x: 0, y: 0, z: 0, tx: 0, tz: 1 };
+    let pitCamShot = "";
+    let pitCamWasOn = false;
+    let pitCamLastMs = 0;
     const pitShotWanted = (): boolean => {
       const st = physics.telemetry.pit?.state;
-      return Boolean(pitStop.box && pitStop.lane && physics.aiAutopilot && pitStop.enabled && (st === "boxing" || st === "service" || st === "release"));
+      return Boolean(
+        pitStop.box && pitStop.lane && physics.aiAutopilot && pitStop.enabled && (st === "lane" || st === "boxing" || st === "service" || st === "release")
+      );
     };
+    /**
+     * The shot for where the stop stands, as a broadcast directs it: tracking the car down the lane from the pit wall's
+     * side; the box's wide shot from in front as it turns in; on the wheel nearest the lane as the guns go on; the
+     * gantry over the box while the crew works; low at the rear as the jacks drop; the exit, low ahead, as it is
+     * released. A new shot eases in from the last (0.4 s), and each follows the car.
+     */
     const placePitCamera = (): boolean => {
       const pit = physics.telemetry.pit;
       const box = pitStop.box;
       const lane = pitStop.lane;
-      if (!pit || !box || !lane || !pitShotWanted()) return false;
+      if (!pit || !box || !lane || !pitShotWanted()) {
+        pitCamWasOn = false;
+        return false;
+      }
       const st = pit.state;
       const c = Math.cos(box.yawRad);
       const sn = Math.sin(box.yawRad);
-      // The box's frame: x across (the garage side's sign from the lane's centre to the box), z along the car's nose
       const lp = lane.pointAt(box.laneM, pitCamPt);
-      const garage = (box.x - lp.x) * c - (box.z - lp.z) * sn >= 0 ? 1 : -1;
+      // the garages' side of the box (its frame: x across, +x to the box's left; z along the car's nose)
+      const g = (box.x - lp.x) * c - (box.z - lp.z) * sn >= 0 ? 1 : -1;
       const at = (lx: number, lz: number, ly: number, out: THREE.Vector3) => out.set(box.x + lx * c + lz * sn, box.y + ly, box.z - lx * sn + lz * c);
       const carAt = physics.worldPosition;
       const svc = pitStop.service;
       const into = svc ? svc.elapsedS / Math.max(0.5, svc.plan.totalS) : 0;
-      if (st === "boxing") {
-        // In front of the box, low, the car coming at it down the lane
-        at(-garage * 2.2, 13, 1.5, pitCamFrom);
+      let shot: string = st ?? "";
+      if (st === "lane") {
+        // tracking: abreast of the car on the pit wall's side, up and a little behind it
+        pitCamFrom.set(carAt.x, carAt.y, carAt.z).addScaledVector(pitCamAt.set(-c * g, 0, sn * g), 8.5);
+        pitCamFrom.x -= sn * 5;
+        pitCamFrom.z -= c * 5;
+        pitCamFrom.y = box.y + 3.4;
         pitCamAt.set(carAt.x, carAt.y + 0.5, carAt.z);
-      } else if (st === "service" && into < 0.5) {
-        // The gantry over the box, looking down on the crew
-        at(garage * 3.6, -5.5, 7.5, pitCamFrom);
-        at(0, 0.4, 0.2, pitCamAt);
+      } else if (st === "boxing") {
+        at(-g * 1.4, 12, 2.6, pitCamFrom);
+        pitCamAt.set(carAt.x, carAt.y + 0.5, carAt.z);
+      } else if (st === "service" && into < 0.32) {
+        shot = "wheel";
+        at(-g * 3.1, 3.4, 0.75, pitCamFrom);
+        at(-g * 0.75, 1.86, 0.38, pitCamAt);
+      } else if (st === "service" && into < 0.7) {
+        shot = "gantry";
+        at(g * 5.2, -8.5, 9.5, pitCamFrom);
+        at(0, 0.3, 0.2, pitCamAt);
       } else if (st === "service") {
-        // Low on the lane side, level with the front wheels
-        at(-garage * 6.5, 4.5, 1.3, pitCamFrom);
-        at(0, 0.6, 0.45, pitCamAt);
+        shot = "rear";
+        at(-g * 3.4, -4.2, 1.1, pitCamFrom);
+        at(-g * 0.4, -1.2, 0.5, pitCamAt);
       } else {
-        // From behind the box, the car pulling away
-        at(-garage * 2.5, -11, 2.2, pitCamFrom);
-        pitCamAt.set(carAt.x, carAt.y + 0.5, carAt.z);
+        at(-g * 4.0, 22, 1.3, pitCamFrom);
+        pitCamAt.set(carAt.x, carAt.y + 0.45, carAt.z);
       }
-      camera.position.copy(pitCamFrom);
-      camera.lookAt(pitCamAt);
+      const nowMs = performance.now();
+      const dt = pitCamWasOn ? Math.min(0.1, (nowMs - pitCamLastMs) / 1000) : 0;
+      pitCamLastMs = nowMs;
+      if (!pitCamWasOn) {
+        pitCamPos.copy(pitCamFrom);
+        pitCamLook.copy(pitCamAt);
+      } else {
+        // a cut eases in; within a shot the camera follows closely
+        const k = 1 - Math.exp(-dt * (shot === pitCamShot ? 9 : 5.5));
+        pitCamPos.lerp(pitCamFrom, k);
+        pitCamLook.lerp(pitCamAt, k);
+      }
+      pitCamShot = shot;
+      pitCamWasOn = true;
+      camera.position.copy(pitCamPos);
+      camera.lookAt(pitCamLook);
       camera.updateMatrixWorld();
       return true;
     };
@@ -8212,8 +8253,22 @@ export class DriveSession {
           pitCrewEntries.length = 0;
           const boxes = pitStop.lane.boxes;
           const svc = pitStop.service;
+          const lane = pitStop.lane;
+          const garageOf = (b: PitBox): 1 | -1 => {
+            const lp = lane.pointAt(b.laneM);
+            return (b.x - lp.x) * Math.cos(b.yawRad) - (b.z - lp.z) * Math.sin(b.yawRad) >= 0 ? 1 : -1;
+          };
           if (pitStop.box && t.pit?.state && t.pit.state !== "racing" && t.pit.state !== "called") {
-            pitCrewEntries.push({ key: "YOU", box: pitStop.box, state: t.pit.state, plan: svc?.plan ?? null, elapsedS: svc?.elapsedS ?? 0, colour: "#ccff00" });
+            pitCrewEntries.push({
+              key: "YOU",
+              box: pitStop.box,
+              state: t.pit.state,
+              plan: svc?.plan ?? null,
+              elapsedS: svc?.elapsedS ?? 0,
+              colour: "#ccff00",
+              compound: t.pit.strategy.nextCompound,
+              garageSide: garageOf(pitStop.box),
+            });
           }
           for (const r of t.race?.standings ?? []) {
             if (r.isPlayer || r.pitBoxIndex === undefined) continue;
@@ -8226,6 +8281,8 @@ export class DriveSession {
               plan: r.pitBox?.plan ?? null,
               elapsedS: r.pitBox?.elapsedS ?? 0,
               colour: /^#[0-9a-f]{6}$/i.test(r.teamColorHex) ? r.teamColorHex : crewColourFor(r.pitBoxIndex),
+              compound: r.pitBox?.compound,
+              garageSide: garageOf(box),
             });
           }
           pitCrews.update(pitCrewEntries, dtSeconds);

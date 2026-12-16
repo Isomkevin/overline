@@ -23,8 +23,28 @@ Legend: **done** (built and checked), **partial** (built, a known gap noted), **
 | The generated circuits' pit scenery: pit wall (solid), lane lines, limit lines, every box painted, the pit building behind the boxes | done | `src/lib/render/procedural-venue.ts` (`pitLaneScenery`) | filmed in the game; `verify-object-detection` |
 | A manual stop (the player driving) uses the same crew plan and machine | done | `pit-stop.ts` | `verify-pit-stop` §1 (`advanceTo` for a drive-through), in-game HUD |
 
-Known gaps: the old wheel is drawn being carried while the car's own wheel stays on it; the car is not drawn lifted on
-its jacks; the crews' colours on a free AI race come from the timing tower's team colours.
+### Stage 1b: realistic placeholders (done; the AAA gate not yet passed)
+
+The engine has no human assets and no skeletal animation for people (only the cars are models), so the crew is built in
+the engine, licence-clean: `src/lib/render/pit-crew-rig.ts` is a jointed figure of an adult's proportions in a two-tone
+race suit (chest patch, back panel, belt, collar, knee pads), helmet with visor, gloves and boots, posed by forward
+kinematics; `pit-crew-visual.ts` gives each of a crew's seventeen people a job (four gunners, four carriers off, four
+on, front and rear jack, two stabilisers, the release controller) whose poses follow the crew's plan to the hundredth:
+gunners kneel with the gun on the nut, raise a hand when their corner is done; carriers take the old wheel away and
+bring the new one on the stop's compound; the jacks' levers go down at jack-up; the release light turns green at the
+release. People walk between places. Kit: wheel guns, tyres on rims with the compound's band, jacks, the light stand.
+
+The generated circuits' garages: an open bay per box with the team's colour, epoxy floor, light strips, tyres in
+blankets, trolleys, a timing screen; pit-wall stands every third box; no barrier between boxes and garages
+(`f1-trackside.ts` `openWall`, the boards in `scene-builder.ts`). Pit cameras: tracking down the lane, the box's wide
+shot, the wheel, the gantry, the rear, the exit, with eased cuts. A look at one box outside the game:
+`scripts/preview/pit-crew-preview.ts`.
+
+Visual gate (§8 of the art directive), honestly: the people read as a professional crew doing coordinated work, but
+as stylised mannequins (no faces, cloth, or skinning), not AAA characters; the HUD has not been redesigned; the car is
+not drawn lifted on its jacks, and the old wheel is carried away while the car's own wheel stays drawn. Rigged,
+licensed character models and a HUD design system are the next steps to pass it. Performance: one instanced draw per
+part for every crew (≈26 draws for five crews), garages two meshes.
 
 ## Stage 2: the 3D garage and paddock (next)
 
