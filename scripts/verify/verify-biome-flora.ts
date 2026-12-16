@@ -10,6 +10,7 @@ import { GAME_TRACK_SAMPLES, getActiveTrackData, setActiveTrack, type RawTrackJs
 import { tracksidePavedAt, tracksideWallAt } from "../../src/lib/render/f1-trackside";
 import { proceduralLandProbe } from "../../src/lib/render/procedural-terrain";
 import { floraTriangles, type FloraKind } from "../../src/lib/render/biome-flora";
+import { circuitSettlement } from "../../src/lib/trackgen/identity";
 
 let failed = 0;
 const check = (ok: boolean, what: string, detail = "") => {
@@ -25,6 +26,19 @@ for (const id of ids) {
   const samples = getActiveTrackData(GAME_TRACK_SAMPLES).samples;
   const base = { id, samples, wallOuterAt: tracksideWallAt, pavedOuterAt: tracksidePavedAt };
   check(proceduralLandProbe({ ...base, biome: "savanna" }).flora === null, `${id}: the savanna grows no extra flora`);
+  for (const settlement of ["semi-urban", "urban"] as const) {
+    const b = proceduralLandProbe({ ...base, biome: "temperate", settlement }).buildings;
+    const town = b.filter((s) => ["shop", "block4", "block7", "highrise", "warehouse"].includes(s.kind)).length;
+    check(town >= (settlement === "urban" ? 60 : 12), `${id} ${settlement}: a ${settlement === "urban" ? "city" : "town"} stands beside it`, `${town} town buildings, ${b.filter((s) => s.kind === "highrise").length} towers`);
+    let near = 0, overlap = 0;
+    for (const s of b) {
+      let best = Infinity;
+      for (let i = 0; i < samples.length; i += 2) best = Math.min(best, Math.hypot(samples[i].position.x - s.x, samples[i].position.z - s.z));
+      if (best < 150) near++;
+    }
+    for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) if (Math.hypot(b[i].x - b[j].x, b[i].z - b[j].z) < 8) overlap++;
+    check(near === 0 && overlap === 0, `${id} ${settlement}: clear of the circuit and of each other`, `${near} near, ${overlap} overlapping`);
+  }
   for (const biome of ["savanna", "temperate", "highland", "coastal", "arid"] as const) {
     const land = proceduralLandProbe({ ...base, biome });
     const b = land.buildings;
@@ -69,6 +83,13 @@ for (const id of ids) {
       check(KINDS.every((k) => again[k].length === f[k].length && again[k].every((s, i) => s.x === f[k][i].x && s.z === f[k][i].z)), `${id} ${biome}${light ? " (light)" : ""}: the same every time`);
     }
   }
+}
+{
+
+  const n: Record<string, number> = { rural: 0, "semi-urban": 0, urban: 0 };
+  for (let i = 0; i < 600; i++) n[circuitSettlement(`gen_${i.toString(36)}`)]++;
+  check(n.rural > 200 && n["semi-urban"] > 100 && n.urban > 40, "circuits stand by farms, towns and cities in about half, a third and a sixth", JSON.stringify(n));
+  check(circuitSettlement("gen_x", true) === "urban", "a street circuit stands in its city");
 }
 if (failed) {
   console.log(`${failed} check(s) failed.`);

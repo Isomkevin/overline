@@ -35,7 +35,7 @@ import { loadVenueLayout } from "@/lib/render/venue-model";
 import { tieredAnisotropy } from "@/lib/render/texture-anisotropy";
 import { venueModelFiles, type VenueModelFiles, type VenuePair } from "@/lib/venue-models";
 import { buildProceduralVenue } from "@/lib/render/procedural-venue";
-import { circuitBiome } from "@/lib/trackgen/identity";
+import { circuitSettlement, circuitBiome } from "@/lib/trackgen/identity";
 import { buildProceduralLand } from "@/lib/render/procedural-terrain";
 import { buildF1Trackside, hasTracksideData, tracksidePavedAt, tracksideWallAt } from "@/lib/render/f1-trackside";
 import { mobileClassGpu } from "@/lib/vr/headset";
@@ -1251,6 +1251,7 @@ export function buildCircuitScene(
           light: mobileClassGpu(),
           // every generated circuit its own land (trackgen/identity.ts)
           biome: circuitBiome(track.id ?? `${track.totalLengthM}`),
+          settlement: circuitSettlement(track.id ?? `${track.totalLengthM}`),
         })
       : null;
   let trackside: THREE.Group | null = null;

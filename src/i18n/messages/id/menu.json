@@ -25,6 +25,7 @@
     "lapTimesBest": "Terbaik {time}",
     "settings": "Pengaturan",
     "credits": "Kredit",
+    "create": "Create",
     "mods": "Mod",
     "modsDetail": "{count, plural, other {# aktif}}",
     "feedback": "Masukan",

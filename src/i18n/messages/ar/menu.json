@@ -25,6 +25,7 @@
     "lapTimesBest": "الأفضل {time}",
     "settings": "الإعدادات",
     "credits": "فريق العمل",
+    "create": "Create",
     "mods": "المودات",
     "modsDetail": "{count, plural, zero {لا شيء مفعّل} one {واحد مفعّل} two {اثنان مفعّلان} few {# مفعّلة} many {# مفعّلًا} other {# مفعّل}}",
     "feedback": "الملاحظات",

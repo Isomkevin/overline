@@ -16,6 +16,7 @@ import { registerCreatorTracks, type TrackInfo } from "@/lib/track-registry";
 import { registerCreatorSkins, type CarSkin } from "@/lib/cars/car-registry";
 import { registerGt3Liveries, type Gt3LiverySpec, type Gt3LiveryPattern } from "@/lib/render/gt3-livery-painter";
 import type { GeneratedCircuit, GeneratedLivery } from "./commerce";
+import { setCircuitLook, type CircuitBiome, type CircuitSettlement } from "@/lib/trackgen/identity";
 
 const CIRCUITS_KEY = "overline.creator.circuits.v1";
 const LIVERIES_KEY = "overline.creator.liveries.v1";
@@ -29,6 +30,9 @@ export interface CreatorCircuit {
   spec: Omit<GeneratedCircuit, "name" | "story">;
   story: string;
   at: number;
+  /** The land and the surroundings its maker chose (else the circuit's id chooses) */
+  biome?: CircuitBiome;
+  settlement?: CircuitSettlement;
 }
 
 export interface CreatorLivery extends GeneratedLivery {
@@ -58,7 +62,7 @@ const builtCircuits = new Map<string, TrackInfo>();
 
 /** A made circuit's listing, built from its spec (once per page); null when the generator can't build it */
 function circuitInfo(c: CreatorCircuit): TrackInfo | null {
-  const key = JSON.stringify(c.spec);
+  const key = JSON.stringify([c.spec, c.biome ?? "", c.settlement ?? ""]);
   const hit = builtCircuits.get(key);
   if (hit) return hit;
   if (typeof URL === "undefined" || !("createObjectURL" in URL)) return null;
@@ -75,6 +79,7 @@ function circuitInfo(c: CreatorCircuit): TrackInfo | null {
       credit: { ...base.credit, author: `You, with Overline Cloud (${GENERATOR_CREDIT_AUTHOR})` },
     } as TrackInfo;
     builtCircuits.set(key, info);
+    if (c.biome || c.settlement) setCircuitLook(info.id, { biome: c.biome, settlement: c.settlement });
     return info;
   } catch {
     return null;
@@ -90,9 +95,9 @@ function listCircuits(list: CreatorCircuit[]): TrackInfo[] {
 }
 
 /** Builds a generated circuit, keeps it and lists it; its track's id, or null when it couldn't be built */
-export function addCreatorCircuit(g: GeneratedCircuit): string | null {
+export function addCreatorCircuit(g: GeneratedCircuit, look: { biome?: CircuitBiome; settlement?: CircuitSettlement } = {}): string | null {
   const { name, story, ...spec } = g;
-  const c: CreatorCircuit = { name, spec, story, at: Date.now() };
+  const c: CreatorCircuit = { name, spec, story, at: Date.now(), ...look };
   const info = circuitInfo(c);
   if (!info) return null;
   const list = [c, ...creatorCircuits().filter((x) => JSON.stringify(x.spec) !== JSON.stringify(spec))].slice(0, KEPT);

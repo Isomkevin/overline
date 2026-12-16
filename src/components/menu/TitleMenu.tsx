@@ -52,6 +52,7 @@ import { useWhatsNewNotes } from "@/lib/whats-new-seen";
 const noSubscription = () => () => {};
 // The Mods panel, and what it brings (the zip reader, the package store, the catalogue), loads only where mods are taken
 const ModsPanel = dynamic(() => import("./ModsPanel").then((m) => m.ModsPanel), { ssr: false });
+const StoreAndCreators = dynamic(() => import("./StoreAndCreators").then((m) => m.StoreAndCreators), { ssr: false });
 import { modsAvailable, modsState } from "@/lib/mods/mod-loader";
 import { CarBrowser } from "./CarBrowser";
 import { TrackOutline } from "./circuit-outline";
@@ -100,7 +101,7 @@ const BACKDROP_FOR: Partial<Record<TitlePanel, BackdropPreset>> = {
   leaderboard: "leaderboard",
 };
 
-type TitlePanel = "race" | "circuit" | "car" | "conditions" | "garage" | "multiplayer" | "challenge" | "leaderboard" | "display" | "credits" | "mods" | "request" | "whatsNew";
+type TitlePanel = "race" | "circuit" | "car" | "conditions" | "garage" | "multiplayer" | "challenge" | "leaderboard" | "display" | "credits" | "mods" | "create" | "request" | "whatsNew";
 /** Where a panel opened from another place goes back to */
 type ReturnTo = "race" | "multiplayer" | "showroom" | "garage";
 
@@ -1065,6 +1066,8 @@ export const TitleMenu: React.FC<TitleMenuProps> = (props) => {
     ...(props.onShowroomCamera && props.onShowroomNudge
       ? [{ id: "showroom", label: t("showroom"), icon: "car" as const, run: openShowroom } satisfies MenuItem]
       : []),
+    // Overline: making circuits, liveries and team kits, the marketplace and the store, on every copy (the web too)
+    { id: "create", label: t("create"), detail: "Build circuits · creators' packs", icon: "mods" as const, panel: "create", run: () => openPanel("create") },
     { id: "credits", label: t("credits"), icon: "credits" as const, panel: "credits", run: () => openPanel("credits") },
     ...(modsHere
       ? [
@@ -1202,6 +1205,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = (props) => {
   const panelTitle = items.find((i) => i.panel === panel)?.label;
   // The heading speaks for itself; the race setup says which circuit it is on, under it (Lap times picks its own)
   const panelSubtitle: Partial<Record<TitlePanel, string>> = {
+    create: "Build circuits · Overline Cloud's creator tools · the marketplace",
     race: `${track.name}${track.layout ? ` · ${track.layout}` : ""}`,
     // What Time trials hold, beside Lap times and the Hall of Fame (#9)
     challenge: tk("timeTrials"),
@@ -1366,7 +1370,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = (props) => {
               <HeroAction id={drive.id} label={drive.label} onClick={drive.run!} size="slim" />
               {byId(["race", "career", "multiplayer", "challenge"]).map((item) => row(item, "md", true))}
               <div aria-hidden className="h-3" />
-              {byId(["circuit", "garage", "conditions", "leaderboard", "settings", "showroom"]).map((item) => row(item, "md", true))}
+              {byId(["circuit", "garage", "conditions", "leaderboard", "settings", "showroom", "create"]).map((item) => row(item, "md", true))}
               <div aria-hidden className="h-3" />
               {byId(["credits", "mods", "request", "support", "whatsNew"]).map((item) => row(item, "md", true))}
             </nav>
@@ -1500,6 +1504,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = (props) => {
                     <LeaderboardPanel {...props.leaderboardPanel} jumpTarget={leaderboardJump} />
                   ) : null}
                   {panel === "credits" ? <Credits /> : null}
+                  {panel === "create" ? <StoreAndCreators /> : null}
                   {panel === "whatsNew" ? <WhatsNewPanel days={whatsNew.days} /> : null}
                   {panel === "mods" && modsHere ? <ModsPanel /> : null}
                   {panel === "request" ? (
@@ -1533,7 +1538,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = (props) => {
               </div>
               <div className="flex flex-col gap-3 pt-4 compact:pt-2 short:pt-0">
                 <div className="grid grid-cols-1 gap-1 min-[360px]:grid-cols-2">
-                  {byId(["circuit", "garage", "conditions", "leaderboard", "settings", "showroom"]).map((item) => row(item, "md"))}
+                  {byId(["circuit", "garage", "conditions", "leaderboard", "settings", "showroom", "create"]).map((item) => row(item, "md"))}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-0.5 gap-y-0.5 border-t border-lc-line pt-2.5 short:pt-1.5">
                   {byId(["credits", "mods", "request", "support", "whatsNew"]).map((item) => row(item, "sm"))}

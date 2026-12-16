@@ -24,7 +24,6 @@ import {
   type PackageSource,
 } from "@/lib/mods/mod-store";
 import { ZipError } from "@/lib/mods/zip-reader";
-import { StoreAndCreators } from "./StoreAndCreators";
 import { ModCatalogue } from "./ModCatalogue";
 
 /** What the last import said */
@@ -427,8 +426,8 @@ export const ModsPanel: React.FC = () => {
       ) : null}
 
       <ModCatalogue installed={packages} claim={claim} blocked={held} onInstalled={packageAdded} />
-      {/* Overline: the connected Overline Cloud server's store, marketplace and creator tools */}
-      <StoreAndCreators />
+      {/* Overline: the store, the marketplace and the creator tools are in the menu's Create panel, on every copy */}
+      <p className="lc-hint m-0">Building circuits, the creator tools and the marketplace are in the menu under Create.</p>
       <LauncherImports onConverted={packageAdded} onRestart={restart} refreshSignal={importSignal} />
 
       <ConfirmDialog

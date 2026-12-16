@@ -5,7 +5,7 @@ import { createGltfLoader } from "@/lib/render/gltf-loader";
 import { withBasePath } from "@/lib/base-path";
 import { attachSceneryInstances } from "@/lib/render/scenery-instances";
 import { buildFlora, floraTint, FLORA, type FloraBiome, type FloraKind, type FloraSpot } from "@/lib/render/biome-flora";
-import { buildBuildings, buildStreets, FOOT, placeBuildings, type BuildingSpot, type LandSite, type Street } from "@/lib/render/land-buildings";
+import { buildBuildings, buildStreets, FOOT, placeBuildings, type BuildingSpot, type LandSite, type Settlement, type Street } from "@/lib/render/land-buildings";
 
 /**
  * Overline: the land round a circuit whose own model can't be had (it is missing, or sealed for builds without the
@@ -49,6 +49,8 @@ export interface ProceduralTerrainOptions {
    * meadow and woodland, brown earth). Default savanna
    */
   biome?: "savanna" | "temperate" | "arid" | "coastal" | "highland";
+  /** What stands round it: farms and villages (default), a town, or a city (trackgen/identity.ts circuitSettlement) */
+  settlement?: Settlement;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1206,7 +1208,7 @@ export function proceduralLandProbe(o: ProceduralTerrainOptions): {
     lake: lake ? { cx: lake.cx, cz: lake.cz, waterY: lake.waterY, shoreDist: (x, z) => lakeShoreDist(lake, x, z) } : null,
     trees: placeTrees(land, rngFor(`${o.id}:trees`), o.light === true, o.biome),
     flora: o.biome && o.biome !== "savanna" ? placeFlora(land, rngFor(`${o.id}:flora`), o.light === true, o.biome) : null,
-    buildings: placeBuildings(landSite(land), o.biome ?? "savanna", seedOf(`${o.id}:buildings`), [], o.light === true),
+    buildings: placeBuildings(landSite(land), o.biome ?? "savanna", seedOf(`${o.id}:buildings`), [], o.light === true, [], o.settlement ?? "rural"),
     build: () => buildTerrainMesh(land, rngFor(`${o.id}:terrain`), o.light === true, PALETTES[o.biome ?? "savanna"]),
   };
 }
@@ -1263,7 +1265,7 @@ export function buildProceduralLand(o: ProceduralTerrainOptions, onTrees?: () =>
     const biome = o.biome ?? "savanna";
     const site = landSite(land);
     const streets: Street[] = [];
-    const buildings = placeBuildings(site, biome, seedOf(`${o.id}:buildings`), keepOut, light, streets);
+    const buildings = placeBuildings(site, biome, seedOf(`${o.id}:buildings`), keepOut, light, streets, o.settlement ?? "rural");
     if (buildings.length) group.add(buildBuildings(buildings, biome));
     const roads = buildStreets(streets, site.heightAt, site.wet);
     if (roads) group.add(roads);

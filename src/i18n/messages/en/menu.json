@@ -25,6 +25,7 @@
     "lapTimesBest": "Best {time}",
     "settings": "Settings",
     "credits": "Credits",
+    "create": "Create",
     "mods": "Mods",
     "modsDetail": "{count, plural, one {# on} other {# on}}",
     "feedback": "Feedback",

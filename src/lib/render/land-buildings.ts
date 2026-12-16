@@ -9,7 +9,24 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 export type LandBiome = "savanna" | "temperate" | "arid" | "coastal" | "highland";
-export type BuildingKind = "house" | "longhouse" | "barn" | "silo" | "hut" | "flat" | "tower" | "shed";
+export type BuildingKind =
+  | "house"
+  | "longhouse"
+  | "barn"
+  | "silo"
+  | "hut"
+  | "flat"
+  | "tower"
+  | "shed"
+  // a town's and a city's
+  | "shop"
+  | "block4"
+  | "block7"
+  | "highrise"
+  | "warehouse"
+  | "fuel";
+
+export type Settlement = "rural" | "semi-urban" | "urban";
 
 export interface BuildingSpot {
   kind: BuildingKind;
@@ -20,10 +37,27 @@ export interface BuildingSpot {
   scale: number;
   /** Wall and roof tints for this building, multiplied into its colours */
   tint: THREE.Color;
+  /** Its height against its model's (towers and blocks of flats vary) */
+  tall?: number;
 }
 
 /** The ground a building needs clear round it (m, before its scale), for the trees and the placing */
-export const FOOT: Record<BuildingKind, number> = { house: 7, longhouse: 10, barn: 11, silo: 3.5, hut: 4, flat: 7, tower: 5, shed: 5 };
+export const FOOT: Record<BuildingKind, number> = {
+  house: 7,
+  longhouse: 10,
+  barn: 11,
+  silo: 3.5,
+  hut: 4,
+  flat: 7,
+  tower: 5,
+  shed: 5,
+  shop: 9,
+  block4: 13,
+  block7: 14,
+  highrise: 14,
+  warehouse: 23,
+  fuel: 12,
+};
 
 interface Style {
   wall: number;
@@ -170,6 +204,77 @@ function model(kind: BuildingKind, s: Style, far: boolean): THREE.BufferGeometry
       if (!far) add(box(4.6, 1.2, 0.1, 0, 11, 2.26), dark);
       break;
     }
+    case "shop": {
+      // two floors: a glass shopfront under an awning, a floor of flats above, a sign band
+      add(box(12, 7, 10), W);
+      if (!far) {
+        add(box(11.2, 2.6, 0.1, 0, 1.5, 5.04), new THREE.Color(0x2b3a48));
+        add(box(12.4, 0.3, 1.6, 0, 3.2, 5.6), R);
+        add(box(8, 0.9, 0.12, 0, 3.9, 5.06), new THREE.Color(0xf2f2ee));
+        for (const x of [-4, 0, 4]) add(box(1.4, 1.5, 0.1, x, 5.4, 5.04), dark);
+      }
+      add(box(12.3, 0.4, 10.3, 0, 7.1), W2);
+      break;
+    }
+    case "block4":
+    case "block7": {
+      const floors = kind === "block4" ? 4 : 7;
+      const w = kind === "block4" ? 18 : 20, d = 14;
+      const glass = new THREE.Color(0x34414d);
+      add(box(w, floors * 3.2, d), W);
+      if (!far)
+        for (let f = 0; f < floors; f++) {
+          // a band of windows round each floor, inset
+          add(box(w + 0.06, 1.4, d - 2, 0, f * 3.2 + 1.5), glass);
+          add(box(w - 2, 1.4, d + 0.06, 0, f * 3.2 + 1.5), glass);
+        }
+      add(box(w + 0.4, 0.5, d + 0.4, 0, floors * 3.2 + 0.2), W2);
+      add(box(4, 2.2, 4, w / 4, floors * 3.2 + 1.3, 0), W2); // the stair and lift housing
+      break;
+    }
+    case "highrise": {
+      // a glass tower in its frame: floor lines every 3.6 m, a solid core showing at the crown
+      const floors = 22;
+      const h = floors * 3.6;
+      add(box(20, h, 20), new THREE.Color(0x5f7d95));
+      if (!far) {
+        for (let f = 1; f < floors; f++) add(box(20.3, 0.35, 20.3, 0, f * 3.6), new THREE.Color(0x3a4048));
+        for (const [x, z] of [
+          [-10, -10],
+          [10, -10],
+          [-10, 10],
+          [10, 10],
+        ])
+          add(box(0.8, h, 0.8, x, h / 2, z), new THREE.Color(0x3a4048));
+      }
+      add(box(12, 5, 12, 0, h + 2.5), new THREE.Color(0x8b9096));
+      break;
+    }
+    case "warehouse": {
+      add(box(24, 9, 40), new THREE.Color(0xb9bcc0));
+      add(gable(24, 40, 9, 1.8), new THREE.Color(0x6d7a86));
+      if (!far) for (const z of [-12, 0, 12]) add(box(0.12, 5, 6, 12.04, 2.5, z), new THREE.Color(0x4a5058));
+      break;
+    }
+    case "fuel": {
+      // a filling station: a canopy on four posts over the pumps, the shop behind, the sign on its pole
+      add(box(16, 0.9, 10, 0, 5.4), new THREE.Color(0xf2f2ee));
+      add(box(16.1, 0.35, 10.1, 0, 5.0), R);
+      for (const [x, z] of [
+        [-6, -3],
+        [6, -3],
+        [-6, 3],
+        [6, 3],
+      ])
+        add(box(0.4, 5, 0.4, x, 2.5, z), new THREE.Color(0xc9ccd0));
+      add(box(10, 3.6, 7, 0, 1.8, -10), W);
+      if (!far) {
+        for (const x of [-3, 3]) add(box(0.8, 1.6, 1.2, x, 0.8, 0), new THREE.Color(0x2f3b48));
+        add(box(0.3, 8, 0.3, 9, 4, 6), new THREE.Color(0x9aa0a6));
+        add(box(2.4, 2.4, 0.3, 9, 8.4, 6), R);
+      }
+      break;
+    }
     case "shed": {
       add(box(5, 3, 6), W2);
       // a shed roof: one slope
@@ -207,9 +312,19 @@ export interface Street {
   z1: number;
   /** Paved (a village's main street) or a dirt track */
   paved: boolean;
+  /** A town's street: two lanes */
+  wide?: boolean;
 }
 
-export function placeBuildings(site: LandSite, biome: LandBiome, seed: number, keepOut: readonly { x: number; z: number; r: number }[] = [], light = false, streets: Street[] = []): BuildingSpot[] {
+export function placeBuildings(
+  site: LandSite,
+  biome: LandBiome,
+  seed: number,
+  keepOut: readonly { x: number; z: number; r: number }[] = [],
+  light = false,
+  streets: Street[] = [],
+  settlement: Settlement = "rural"
+): BuildingSpot[] {
   const rand = seeded(seed);
   const st = STYLES[biome];
   const out: BuildingSpot[] = [];
@@ -227,7 +342,10 @@ export function placeBuildings(site: LandSite, biome: LandBiome, seed: number, k
     if (site.away(x, z) < 160 || site.wet(x, z) || !free(x, z, r)) return false;
     const y = level(x, z, r);
     if (y === null) return false;
-    out.push({ kind, x, y: y - 0.2, z, yaw, scale, tint: tint(0.85 + rand() * 0.25) });
+    const tall = kind === "highrise" ? 0.55 + rand() * 0.95 : kind === "block7" ? 0.8 + rand() * 0.45 : undefined;
+    // towers in their own glass: blue, green-grey, bronze, silver
+    const glass = kind === "highrise" ? [new THREE.Color(1, 1, 1), new THREE.Color(0.85, 1.05, 0.95), new THREE.Color(1.15, 1.0, 0.8), new THREE.Color(1.2, 1.2, 1.15)][Math.floor(rand() * 4)] : null;
+    out.push({ kind, x, y: y - 0.2, z, yaw, scale, tint: glass ?? tint(0.85 + rand() * 0.25), ...(tall ? { tall } : {}) });
     taken.push({ x, z, r });
     return true;
   };
@@ -242,8 +360,112 @@ export function placeBuildings(site: LandSite, biome: LandBiome, seed: number, k
     const d = span + lo + rand() * (hi - lo);
     return [cx + Math.cos(a) * d, cz + Math.sin(a) * d];
   };
-  // villages
-  const villages = light ? Math.max(1, st.villages - 1) : st.villages;
+  /**
+   * A town (semi-urban: a 5 × 5 grid of 72 m blocks, shops and low flats in its middle, houses round them, a row of
+   * warehouses on one side) or a city (8 × 8: towers in the middle, blocks of flats, shops, then an industrial edge),
+   * its streets paved, a filling station on the road in to the circuit
+   */
+  function placeTown(kind: "semi-urban" | "urban"): void {
+    const n = kind === "urban" ? (light ? 6 : 8) : light ? 4 : 5;
+    const B = 72;
+    const R = (n * B) / 2;
+    for (let tries = 0; tries < 40; tries++) {
+      const [tx, tz] = ring(R + (kind === "urban" ? 160 : 220), R + (kind === "urban" ? 700 : 1000));
+      if (site.away(tx, tz) < R + 100 || site.wet(tx, tz)) continue;
+      const yaw = rand() * Math.PI;
+      const ax = Math.cos(yaw), az = Math.sin(yaw);
+      const at = (i: number, j: number) => [tx + ax * (i - (n - 1) / 2) * B - az * (j - (n - 1) / 2) * B, tz + az * (i - (n - 1) / 2) * B + ax * (j - (n - 1) / 2) * B];
+      // most of the blocks must stand on fair ground, clear of the circuit and the water
+      const ok: boolean[][] = [];
+      let good = 0;
+      for (let i = 0; i < n; i++) {
+        ok.push([]);
+        for (let j = 0; j < n; j++) {
+          const [x, z] = at(i, j);
+          const fine = site.away(x, z) > 90 && !site.wet(x, z) && level(x, z, 26) !== null && free(x, z, 30);
+          ok[i].push(fine);
+          if (fine) good++;
+        }
+      }
+      if (good < n * n * 0.6) continue;
+      // the streets between the blocks
+      for (let k = 0; k <= n; k++) {
+        const o = (k - n / 2) * B;
+        streets.push({ x0: tx + ax * o + az * R, z0: tz + az * o - ax * R, x1: tx + ax * o - az * R, z1: tz + az * o + ax * R, paved: true, wide: true });
+        streets.push({ x0: tx - ax * R - az * o, z0: tz - az * R + ax * o, x1: tx + ax * R - az * o, z1: tz + az * R + ax * o, paved: true, wide: true });
+      }
+      // the road in, and the filling station by it
+      {
+        const dx = cx - tx, dz = cz - tz, d = Math.hypot(dx, dz) || 1;
+        let ex = tx, ez = tz;
+        for (let k = R; k < d; k += 10) {
+          const x = tx + (dx / d) * k, z = tz + (dz / d) * k;
+          if (site.away(x, z) < 70) break;
+          ex = x;
+          ez = z;
+        }
+        const sx = tx + (dx / d) * R, sz = tz + (dz / d) * R;
+        if (Math.hypot(ex - sx, ez - sz) > 40) {
+          streets.push({ x0: sx, z0: sz, x1: ex, z1: ez, paved: true, wide: true });
+          const fx = sx + (dx / d) * 40 - (dz / d) * 16, fz = sz + (dz / d) * 40 + (dx / d) * 16;
+          put("fuel", fx, fz, Math.atan2(dx, dz), 1);
+          for (let k = 0; k <= Math.hypot(ex - sx, ez - sz); k += 10) taken.push({ x: sx + (dx / d) * k, z: sz + (dz / d) * k, r: 6 });
+        }
+      }
+      // the blocks: each split into lots, what stands on them by how far the block is from the middle
+      const industrial = Math.floor(rand() * 4);
+      for (let i = 0; i < n; i++)
+        for (let j = 0; j < n; j++) {
+          if (!ok[i][j]) continue;
+          const [bx, bz] = at(i, j);
+          const r = Math.hypot(i - (n - 1) / 2, j - (n - 1) / 2) / (n / 2);
+          const edge = [i === 0, i === n - 1, j === 0, j === n - 1][industrial];
+          const face = yaw + (rand() < 0.5 ? 0 : Math.PI / 2);
+          const lot = (u: number, v: number, k: BuildingKind) => {
+            const x = bx + ax * u - az * v, z = bz + az * u + ax * v;
+            put(k, x, z, face, 0.92 + rand() * 0.16);
+          };
+          if (edge && r > 0.5) {
+            lot(0, 0, "warehouse");
+            continue;
+          }
+          if (kind === "urban") {
+            if (r < 0.5) {
+              lot(-12, -12, "highrise");
+              lot(14, 14, r < 0.3 && rand() < 0.6 ? "highrise" : "block7");
+            } else if (r < 0.75) {
+              lot(-14, -10, rand() < 0.6 ? "block7" : "block4");
+              lot(14, 12, rand() < 0.5 ? "block4" : "shop");
+            } else {
+              lot(-15, -14, "shop");
+              lot(15, -14, rand() < 0.5 ? "shop" : "block4");
+              lot(0, 15, "block4");
+            }
+          } else {
+            if (r < 0.4) {
+              lot(-15, -14, "shop");
+              lot(15, -14, "shop");
+              lot(0, 15, rand() < 0.5 ? "block4" : "shop");
+            } else {
+              for (const [u, v] of [
+                [-18, -16],
+                [18, -16],
+                [-18, 16],
+                [18, 16],
+              ])
+                lot(u, v, rand() < 0.15 ? "shop" : biome === "arid" || biome === "coastal" ? "flat" : "house");
+            }
+          }
+        }
+      return;
+    }
+  }
+
+  // a town or a city first, on the best ground near the circuit
+  if (settlement !== "rural") placeTown(settlement);
+  // villages (fewer beside a town, a couple of hamlets beside a city)
+  const baseVillages = settlement === "urban" ? 2 : settlement === "semi-urban" ? Math.max(2, st.villages - 1) : st.villages;
+  const villages = light ? Math.max(1, baseVillages - 1) : baseVillages;
   for (let v = 0, tries = 0; v < villages && tries < 60; tries++) {
     const [vx, vz] = ring(350, 1500);
     if (site.away(vx, vz) < 320 || site.wet(vx, vz) || level(vx, vz, 30) === null) continue;
@@ -348,7 +570,7 @@ export function buildBuildings(spots: readonly BuildingSpot[], biome: LandBiome,
         const inst = new THREE.InstancedMesh(g, material, list.length);
         list.forEach((s, i) => {
           q.setFromAxisAngle(up, s.yaw);
-          m.compose(v.set(s.x - c.x, s.y - c.y, s.z - c.z), q, sc.setScalar(s.scale));
+          m.compose(v.set(s.x - c.x, s.y - c.y, s.z - c.z), q, sc.set(s.scale, s.scale * (s.tall ?? 1), s.scale));
           inst.setMatrixAt(i, m);
           inst.setColorAt(i, s.tint);
         });
@@ -375,7 +597,7 @@ export function buildStreets(streets: readonly Street[], heightAt: (x: number, z
     const len = Math.hypot(st.x1 - st.x0, st.z1 - st.z0);
     const n = Math.max(2, Math.ceil(len / 8));
     const ux = (st.x1 - st.x0) / len, uz = (st.z1 - st.z0) / len;
-    const w = st.paved ? 3.2 : 2.0;
+    const w = st.wide ? 4.5 : st.paved ? 3.2 : 2.0;
     const c = st.paved ? paved : dirt;
     let prev: number[] | null = null;
     for (let i = 0; i <= n; i++) {

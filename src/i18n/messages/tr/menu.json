@@ -25,6 +25,7 @@
     "lapTimesBest": "En iyi {time}",
     "settings": "Ayarlar",
     "credits": "Emeği Geçenler",
+    "create": "Create",
     "mods": "Modlar",
     "modsDetail": "{count, plural, one {# açık} other {# açık}}",
     "feedback": "Geri Bildirim",

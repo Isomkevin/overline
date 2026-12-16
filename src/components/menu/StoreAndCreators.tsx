@@ -36,6 +36,7 @@ import { addCreatorCircuit, addCreatorLivery } from "@/lib/commerce/creator-cont
 import { servicesConnection, waitForPayment, type CheckoutStarted, type PayProvider, type Result } from "@/lib/services/overline-services";
 import { modDefinitions } from "@/lib/mods/mod-content";
 import { describePackage, zipSource } from "@/lib/mods/mod-store";
+import { CircuitBuilder } from "./CircuitBuilder";
 import { importFromMarket, kitsImported, marketEntries, takesWholePackages } from "@/lib/commerce/market-import";
 import { DownloadError, type CatalogueEntry } from "@/lib/mods/mod-catalogue";
 
@@ -100,12 +101,15 @@ export function StoreAndCreators() {
 
   if (!conn) {
     return (
-      <section className={card}>
-        <h3 className="m-0 text-base text-white">Overline Cloud: store, marketplace and creator tools</h3>
-        <p className="m-0 text-sm text-white/70">
-          Connect to an Overline Cloud server (Settings, Audio, Race engineer AI) to browse the marketplace, publish your own packages, and make circuits, liveries and
-          Overlord campaigns with its creator tools.
-        </p>
+      <section className="flex flex-col gap-3">
+        <CircuitBuilder />
+        <div className={card}>
+          <h3 className="m-0 text-base text-white">Overline Cloud: creator tools, marketplace and store</h3>
+          <p className="m-0 text-sm text-white/70">
+            Connect to an Overline Cloud server (Settings, Audio, Race engineer AI) to describe a circuit, a livery or an Overlord campaign in words and have it made, to bring
+            creators' packages and team kits into the game, and to publish your own.
+          </p>
+        </div>
       </section>
     );
   }
@@ -143,6 +147,7 @@ export function StoreAndCreators() {
       <span className="text-sm text-white/70" aria-live="polite">
         {note}
       </span>
+      <CircuitBuilder />
       <MarketImport />
       <CreatorTools />
       <Publish />

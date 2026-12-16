@@ -5,6 +5,16 @@
  */
 export type CircuitBiome = "temperate" | "savanna" | "arid" | "coastal" | "highland";
 
+/** What stands round a circuit: farms and villages, a town with its suburbs, or a city's blocks and towers */
+export type CircuitSettlement = "rural" | "semi-urban" | "urban";
+export const SETTLEMENTS: readonly CircuitSettlement[] = ["rural", "semi-urban", "urban"];
+
+/** A circuit's land and surroundings chosen by its maker (the creator tools), in place of what its id would give */
+const chosen = new Map<string, { biome?: CircuitBiome; settlement?: CircuitSettlement }>();
+export function setCircuitLook(id: string, look: { biome?: CircuitBiome; settlement?: CircuitSettlement }): void {
+  chosen.set(id, look);
+}
+
 export interface VenueTheme {
   biome: CircuitBiome;
   /** Roofs and canopies, the stands' and pit building's concrete, the seats' tint */
@@ -35,13 +45,33 @@ function hash(s: string): number {
   return h >>> 0;
 }
 
+const asked = (key: string): string | null =>
+  typeof window !== "undefined" && typeof window.location?.search === "string" ? new URLSearchParams(window.location.search).get(key) : null;
+
 /** The land a generated circuit stands in (`?biome=highland` in the address shows a circuit in another, to compare) */
 export function circuitBiome(id: string): CircuitBiome {
-  if (typeof window !== "undefined" && typeof window.location?.search === "string") {
-    const asked = new URLSearchParams(window.location.search).get("biome");
-    if (asked && (BIOMES as string[]).includes(asked)) return asked as CircuitBiome;
-  }
+  const a = asked("biome");
+  if (a && (BIOMES as string[]).includes(a)) return a as CircuitBiome;
+  const c = chosen.get(id)?.biome;
+  if (c) return c;
   return BIOMES[hash(`biome:${id}`) % BIOMES.length];
+}
+
+/**
+ * What stands round it (`?settlement=urban` to compare): about half the circuits stand in farmland, a third by a town,
+ * a sixth by a city; the arid and coastal lands lean to towns, the highlands to farms. A street circuit is the city's own
+ */
+export function circuitSettlement(id: string, street = false): CircuitSettlement {
+  const a = asked("settlement");
+  if (a && (SETTLEMENTS as string[]).includes(a)) return a as CircuitSettlement;
+  const c = chosen.get(id)?.settlement;
+  if (c) return c;
+  if (street) return "urban";
+  const biome = circuitBiome(id);
+  const r = (hash(`settlement:${id}`) % 1000) / 1000;
+  const town = biome === "coastal" || biome === "arid" ? 0.42 : biome === "highland" ? 0.22 : 0.33;
+  const city = biome === "coastal" ? 0.22 : biome === "highland" ? 0.08 : 0.16;
+  return r < city ? "urban" : r < city + town ? "semi-urban" : "rural";
 }
 
 export function venueTheme(id: string): VenueTheme {

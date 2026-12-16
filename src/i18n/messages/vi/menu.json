@@ -25,6 +25,7 @@
     "lapTimesBest": "Tốt nhất {time}",
     "settings": "Cài đặt",
     "credits": "Ghi công",
+    "create": "Create",
     "mods": "Mod",
     "modsDetail": "{count, plural, other {# đang bật}}",
     "feedback": "Góp ý",

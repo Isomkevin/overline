@@ -25,6 +25,7 @@
     "lapTimesBest": "最佳 {time}",
     "settings": "设置",
     "credits": "制作群",
+    "create": "Create",
     "mods": "模组",
     "modsDetail": "{count, plural, other {已启用 # 个}}",
     "feedback": "意见反馈",
