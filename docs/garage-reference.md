@@ -1,0 +1,29 @@
+# The garage: what real Formula garages have, and where Overline's has it
+
+Teams build the garage to the same plan at every race, so the crew always knows where everything is. These are the
+parts the 3D garage draws on (`team-garage.ts`, `garage-rig.ts`). The descriptions come from the teams' and the
+press's own guides to the garage (sources at the end).
+
+| In a real garage | In Overline's garage |
+|---|---|
+| A floor freshly painted or poured before each event, stickered with the car's bay | An epoxy floor with a sheen and reflections, the bay's lines, the team mark, the yellow lines of the working area |
+| Movable wall panels with the team's and partners' branding | The team's colour and wordmark on the walls; partner boards on the side walls (invented partners, no real brand) |
+| Work units along the walls: tool drawers, work surfaces, wheel-gun housings, monitors above | The engineers' run of cabinets with drawers and handles, a worktop, monitors on arms; a tool trolley |
+| A modular overhead gantry carrying lighting, air lines, air extraction, the driver's monitor and power sockets | A truss gantry over the car: two light bars (area lights), coiled air lines dropping by each wheel, power panels (an emergency stop), the extraction duct, the driver's monitor in front of the cockpit |
+| The umbilical from the gantry into the car, linking it to the engineers' data | A thick cable from the gantry into the left sidepod, a plug in the team's colour |
+| Cooling fans at the car while it sits in the garage | Two fans on stands at the sidepods, turning |
+| Tyres in colour-coded warming blankets | Racks of tyres in the team's blankets, each rack with its compound's stripe (soft red, medium yellow, hard white) |
+| A wall of headsets, each under a name | A rack of ten headsets under a label strip, beside the opening to the back |
+| The back of the garage, larger than the front: spares (wings, floors, bodywork), workshops | An opening in the back partition into a lit corridor of shelves of carbon spares and a spare front wing |
+| The engineers' workstation (some teams in the centre, some along a wall) | Along the left wall, as some teams do |
+| Everyone on the team radio | The engineers and mechanics wear headsets with a boom mic |
+
+Not built yet: the back of the garage's rooms beyond the corridor (engine room, composite shop, kitchen), the guests'
+viewing area, the fuel bowser, the car's own tyre blankets while it sits on its stands.
+
+Sources:
+- [Insider's guide: What happens in an F1 garage? (Motorsport.com)](https://www.motorsport.com/f1/news/how-does-f1-garage-work/8229824/)
+- [Bulls' Guide To: The Garage (Red Bull Racing)](https://www.redbullracing.com/int-en/bulls-guide-to-the-garage)
+- [How A Formula One Garage Works On Race Day (Jalopnik)](https://jalopnik.com/how-a-formula-one-garage-works-on-race-day-1788108577)
+- [An inside look at the data powering McLaren's F1 team (Popular Science)](https://www.popsci.com/technology/mclaren-f1-data-technology/)
+- [Insight: the trackside engineers (Mercedes-AMG F1)](https://mercedesamgf1.com/news/insight-the-trackside-engineers)

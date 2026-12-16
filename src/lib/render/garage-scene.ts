@@ -21,7 +21,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { createTeamGarage, GARAGE_D, GARAGE_W, type TeamGarage } from "./team-garage";
-import { loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
+import { addHeadset, loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import { withBasePath } from "@/lib/base-path";
 import { attention, copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
 import { createPitCrewVisual, type PitCrewVisual } from "./pit-crew-visual";
@@ -167,6 +167,7 @@ export class GarageScene {
   private readonly camPos = new THREE.Vector3();
   private readonly camAt = new THREE.Vector3();
   private fly: { fromP: THREE.Vector3; fromA: THREE.Vector3; toP: THREE.Vector3; toA: THREE.Vector3; t: number; id: string } | null = null;
+  private arrived: { id: string; at: number } | null = null;
   private walking = false;
   private yaw = 0;
   private pitch = 0;
@@ -270,6 +271,7 @@ export class GarageScene {
         const model = await loadPersonModel(c.model);
         if (this.disposed) return;
         const { object, rig } = await makePerson(model);
+        addHeadset(object, this.data.kit?.accent ?? this.data.colour);
         teamClothes(object, this.data.kit ?? this.data.colour, c.skin);
         object.position.copy(c.at);
         if (c.lying) object.rotation.set(-Math.PI / 2, c.yaw, 0, "YXZ");
@@ -620,6 +622,8 @@ export class GarageScene {
       this.camAt.lerpVectors(f.fromA, f.toA, e);
       if (f.t >= 1) {
         this.fly = null;
+        this.arrived = { id: f.id, at: this.time };
+        for (const q of this.people) if (q.staff && q.staff === f.id) q.rig.face?.greet();
         this.cb.onStation?.(f.id);
       }
     } else if (this.walking) {
@@ -636,6 +640,25 @@ export class GarageScene {
       this.camPos.y = 1.68 + Math.sin(this.time * 7) * (mv.lengthSq() > 0 ? 0.012 : 0);
       this.camAt.copy(this.camPos).add(v3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch)));
     }
+    // profiling and review only: a camera held where a script puts it, and where the people's heads are
+    const hook = typeof window !== "undefined" ? (window as unknown as { __lcGarageCam?: { pos: number[]; at: number[] }; __lcGarageHeads?: unknown }) : null;
+    if (hook?.__lcGarageCam) {
+      this.camPos.fromArray(hook.__lcGarageCam.pos);
+      this.camAt.fromArray(hook.__lcGarageCam.at);
+    }
+    if (hook && "__lcGarageHeads" in hook)
+      hook.__lcGarageHeads = this.people.map((q) => {
+        const h = q.object.getObjectByName("head");
+        const v = h ? h.getWorldPosition(new THREE.Vector3()) : q.object.position;
+        const lid = q.object.getObjectByName("lid-L");
+        const eye = q.object.getObjectByName("eyeL") as THREE.Mesh | undefined;
+        let eyeC: number[] | null = null;
+        if (eye?.geometry) {
+          eye.geometry.computeBoundingSphere();
+          eyeC = eye.localToWorld(eye.geometry.boundingSphere!.center.clone()).toArray();
+        }
+        return { face: !!q.rig.face, staff: q.staff ?? null, head: v.toArray(), yaw: q.object.rotation.y, lid: lid ? lid.getWorldPosition(new THREE.Vector3()).toArray() : null, eyeC, names: (() => { const n: string[] = []; q.object.traverse((o) => { if (!(o as THREE.Bone).isBone) n.push(o.type + ":" + o.name); }); return n; })() };
+      });
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camAt);
     // the people at their work
@@ -645,6 +668,15 @@ export class GarageScene {
       // breathing
       p.now.lean += Math.sin(this.time * 1.7 + p.phase) * 0.012;
       p.now.look = p.object.userData.look = (p.object.userData.look ?? 0) + (attention(p.object, this.camPos, this.time, p.phase, 6) - (p.object.userData.look ?? 0)) * Math.min(1, dt * 4);
+      if (p.rig.face) {
+        // eyes on you when you come near and in front of them; the one you came to see talks to you a while
+        const d = p.object.position.distanceTo(this.camPos);
+        let off = Math.atan2(this.camPos.x - p.object.position.x, this.camPos.z - p.object.position.z) - p.object.rotation.y;
+        off = Math.atan2(Math.sin(off), Math.cos(off));
+        p.rig.face.target = d < 4.5 && Math.abs(off) < 1.9 && !p.lying ? this.camPos : null;
+        const a = this.arrived;
+        p.rig.face.talking = a && p.staff && a.id === p.staff && this.time - a.at < 5 ? 0.8 : 0;
+      }
       p.rig.apply(p.now, p.grip);
     }
     this.stepPractice(dt);

@@ -307,7 +307,8 @@ def build(bpy, name, Vraw, VT, faces, skel, weights, clothes, font):
         export_skins=True,
         export_animations=False,
         export_yup=True,
-        export_image_format="WEBP" if hasattr(bpy.types, "Image") else "AUTO",
+        # lossless: the masks are exact codes (a lossy format bleeds one channel into another along every edge)
+        export_image_format="AUTO",
     )
     tri = sum(len(p.vertices) - 2 for p in ob.data.polygons)
     print(name, "triangles", tri, "bones", len(bones))
@@ -382,19 +383,25 @@ def eyes(bpy, rig, V, faces, joint):
         c = P.mean(axis=0)
         white = bpy.data.materials.new("eye-white")
         white.use_nodes = True
-        white.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.82, 0.8, 0.77, 1)
+        white.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.7, 0.67, 0.63, 1)
         white.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.15
         iris = bpy.data.materials.new("eye-iris")
         iris.use_nodes = True
         iris.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.03, 0.018, 0.01, 1)
         iris.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.08
+        pupil = bpy.data.materials.new("eye-pupil")
+        pupil.use_nodes = True
+        pupil.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.004, 0.004, 0.004, 1)
+        pupil.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.05
         me.materials.append(white)
         me.materials.append(iris)
+        me.materials.append(pupil)
         r = np.linalg.norm(P - c, axis=1).max()
         for poly in me.polygons:
             f = np.array(poly.center)
             fwd = -(f[1] - (-c[2])) / (r + 1e-9)
-            poly.material_index = 1 if fwd > 0.72 else 0
+            # a white, the iris a ring round the front (about 11 mm across on a 24 mm eye), the pupil at its centre
+            poly.material_index = 2 if fwd > 0.965 else 1 if fwd > 0.86 else 0
             poly.use_smooth = True
         ob = bpy.data.objects.new("eye" + side, me)
         bpy.context.scene.collection.objects.link(ob)
@@ -500,6 +507,13 @@ def hair(bpy, rig, P, N, tris_v, mask, nbrs, bun, eyeY):
     me = bpy.data.meshes.new("hair")
     me.from_pydata(np.stack([verts[:, 0], -verts[:, 2], verts[:, 1]], axis=1).tolist(), [], tris)
     me.update()
+    # UVs round the head: u the angle about the vertical through the head, v the height (strands run along v)
+    cx, cz = 0.0, float(P[mask][:, 2].mean())
+    ylo, yhi = float(verts[:, 1].min()), float(verts[:, 1].max())
+    uvv = np.stack([np.arctan2(verts[:, 0] - cx, verts[:, 2] - cz) / (2 * np.pi) + 0.5, (verts[:, 1] - ylo) / max(1e-6, yhi - ylo)], axis=1)
+    uvl = me.uv_layers.new(name="UVMap")
+    tri_arr = np.array(tris)
+    uvl.data.foreach_set("uv", uvv[tri_arr.reshape(-1)].reshape(-1))
     m = bpy.data.materials.new("hair")
     m.use_nodes = True
     b = m.node_tree.nodes["Principled BSDF"]
@@ -679,6 +693,14 @@ def skin_shade(pts, nrm, eyeY, eyes3, male, seed):
     for e in (eL, eR):
         d = np.sqrt(((pts - e) ** 2).sum(axis=1))
         s -= 0.16 * np.exp(-((d / 0.024) ** 2))
+    # the lash line: a dark margin along each upper lid, thinner toward the corners; a fainter one under the eye
+    for e in (eL, eR):
+        ex, ey = x - e[0], (y - e[1])
+        r = np.sqrt(ex ** 2 + (ey / 0.62) ** 2)
+        upper = smooth(-0.0015, 0.001, ey)
+        corner = smooth(0.0135, 0.008, np.abs(ex))
+        s -= 0.42 * np.exp(-(((r - 0.0108) / 0.0011) ** 2)) * upper * corner * (nrm[:, 2] > 0.3)
+        s -= 0.12 * np.exp(-(((r - 0.0112) / 0.0014) ** 2)) * (1 - upper) * corner * (nrm[:, 2] > 0.3)
     mouthY = eyeY - 0.079
     front = nrm[:, 2] > 0.35
     lips = ((x / 0.027) ** 2 + ((y - mouthY) / 0.0095) ** 2 < 1) & front
@@ -690,6 +712,39 @@ def skin_shade(pts, nrm, eyeY, eyes3, male, seed):
         speck = 0.5 + 0.5 * np.sin(pts @ np.array([0.3, 0.9, 0.2]) * 1300) * np.sin(pts @ np.array([0.8, -0.2, 0.5]) * 1700)
         s[jaw] -= 0.07 + 0.05 * speck[jaw]
     return np.clip(s, 0, 1)
+
+
+def smooth(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def hair_and_brows(x, y, z, nrm, eyeY, eyeX):
+    """
+    How much hair covers each point of the head, 0..1: the scalp's crop with a soft, uneven hairline, the brows as
+    short strands. The game reads it from the green channel as 0.5 + 0.45 × amount (below 0.97, so it is never taken for
+    the kit's dark trim, which is a full 1) and draws the person's own hair colour there, never a team's
+    """
+    nz = nrm[:, 2]
+    jitter = 0.0025 * np.sin(x * 900 + 1.3) * np.sin(x * 2300 + 0.4) + 0.0015 * np.sin(z * 1700)
+    top = smooth(eyeY + 0.041, eyeY + 0.049, y + jitter) * np.maximum(smooth(0.62, 0.46, nz), smooth(eyeY + 0.068, eyeY + 0.08, y))
+    back = smooth(-0.12, -0.24, nz) * smooth(eyeY - 0.036, eyeY - 0.026, y + jitter)
+    scalp = np.maximum(top, back)
+    # the crop's grain: fine strands running back over the head
+    grain = 0.5 + 0.5 * np.sin(x * 2600 + np.sin(z * 300) * 3) * np.sin(y * 1900 + x * 400)
+    scalp = scalp * (0.88 + 0.12 * grain)
+    dx = np.abs(x) - eyeX - 0.003
+    centre = eyeY + 0.0205 - 0.11 * np.abs(dx + 0.002) - 0.06 * np.maximum(0, dx - 0.008)
+    thick = 0.0034 - 0.08 * np.maximum(0, np.abs(dx) - 0.006)
+    dy = np.abs(y - centre)
+    strands = 0.5 + 0.5 * np.sin((np.abs(x) * 0.8 + y * 0.6) * 5200 + np.sin(x * 700) * 2)
+    brow = smooth(thick, thick * 0.35, dy) * smooth(0.0205, 0.014, np.abs(dx)) * smooth(0.45, 0.6, nz) * (0.6 + 0.4 * strands)
+    brow = np.where(thick > 0.0008, brow, 0)
+    return np.clip(np.maximum(scalp, brow * 0.85), 0, 1)
+
+
+def hair_code(amount):
+    return np.where(amount > 0.02, 0.5 + 0.45 * amount, 0.0)
 
 
 def paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY=1.6, eyeX=0.03, eyes3=None, male=True):
@@ -714,9 +769,7 @@ def paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY=1.6, eyeX
         if clothes in ("suit", "overalls"):
             if clothes == "overalls" and reg == "head":
                 # the mechanic's own face: skin, hair cropped short, brows
-                hair = ((y > eyeY + 0.045) & ((nrm[:, 2] < 0.55) | (y > eyeY + 0.075))) | ((nrm[:, 2] < -0.2) & (y > eyeY - 0.03))
-                brow = (np.abs(np.abs(x) - eyeX - 0.003) < 0.019 - np.abs(np.abs(x) - eyeX) * 0.25) & (y > eyeY + 0.018) & (y < eyeY + 0.0235 - np.abs(np.abs(x) - eyeX) * 0.12) & (nrm[:, 2] > 0.55)
-                out[:, 1] = np.where(hair, 0.9, np.where(brow, 0.75, 0.0))
+                out[:, 1] = hair_code(hair_and_brows(x, y, z, nrm, eyeY, eyeX))
                 return out
             if reg in ("hand", "head", "neck"):
                 team[:] = 0
@@ -797,9 +850,7 @@ def paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY=1.6, eyeX
             if reg in ("head", "neck") or reg == "hand" or (reg == "forearm"):
                 # skin (all masks empty); the hair cropped short over the scalp, the brows above the eyes
                 if reg == "head":
-                    hair = ((y > eyeY + 0.045) & ((nrm[:, 2] < 0.55) | (y > eyeY + 0.075))) | ((nrm[:, 2] < -0.2) & (y > eyeY - 0.03))
-                    brow = (np.abs(np.abs(x) - eyeX - 0.003) < 0.019 - np.abs(np.abs(x) - eyeX) * 0.25) & (y > eyeY + 0.018) & (y < eyeY + 0.0235 - np.abs(np.abs(x) - eyeX) * 0.12) & (nrm[:, 2] > 0.55)
-                    out[:, 1] = np.where(hair, 0.9, np.where(brow, 0.75, 0.0))
+                    out[:, 1] = hair_code(hair_and_brows(x, y, z, nrm, eyeY, eyeX))
             elif reg == "foot" or h.mean() < 0.06:
                 dark[:] = 1
                 team[:] = 0
@@ -830,7 +881,8 @@ def paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY=1.6, eyeX
         out = colour(pts, nrm, tri)
         out[:, 3] = 1.0
         if eyes3 is not None and clothes in ("shirt", "overalls"):
-            bare = out[:, :3].sum(axis=1) < 0.5
+            # skin, and skin under hair (its green below the trim's full 1)
+            bare = (out[:, 0] + out[:, 2] < 0.05) & (out[:, 1] < 0.97)
             if bare.any():
                 out[bare, 3] = skin_shade(pts[bare], nrm[bare], eyeY, eyes3, male, len(name))
         return out

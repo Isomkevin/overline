@@ -17,6 +17,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
+import { buildGarageRig } from "./garage-rig";
 
 export interface TeamGarageOptions {
   /** The team's colour (#rrggbb) and the car's number */
@@ -336,10 +337,25 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
     disposables.push({ dispose: () => refl.dispose() });
   }
   // back wall (-Z), side walls, ceiling
-  const back = new THREE.Mesh(keep(new THREE.PlaneGeometry(W, H)), mat.wall);
-  back.position.set(0, H / 2, -D / 2);
-  back.receiveShadow = true;
-  group.add(back);
+  // the back wall, in pieces round the opening into the back of the garage (the far side from the big screen); each
+  // piece takes its own part of the wall's texture
+  const doorway = { x: W / 2 - 2.6, w: 1.6, h: 2.4 };
+  const wallPiece = (x0: number, x1: number, y0: number, y1: number) => {
+    const g = keep(new THREE.PlaneGeometry(x1 - x0, y1 - y0));
+    const uv = g.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i), v = uv.getY(i);
+      uv.setXY(i, (x0 + u * (x1 - x0) + W / 2) / W, (y0 + v * (y1 - y0)) / H);
+    }
+    const m = new THREE.Mesh(g, mat.wall);
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, -D / 2);
+    m.receiveShadow = true;
+    group.add(m);
+  };
+  const dx0 = doorway.x - doorway.w / 2, dx1 = doorway.x + doorway.w / 2;
+  wallPiece(-W / 2, dx0, 0, H);
+  wallPiece(dx1, W / 2, 0, H);
+  wallPiece(dx0, dx1, doorway.h, H);
   for (const sx of [-1, 1]) {
     const side = new THREE.Mesh(keep(new THREE.PlaneGeometry(D, H)), mat.grey);
     side.position.set((sx * W) / 2, H / 2, 0);
@@ -386,7 +402,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
     }
   }
   // soft fill and a shadow-casting key from above the car (the Paddock's own room only)
-  if (!lite) group.add(new THREE.HemisphereLight(0xf4f6ff, 0x5a5c60, 0.3));
+  if (!lite) group.add(new THREE.HemisphereLight(0xf4f6ff, 0x8a8c90, 0.62));
   const key = new THREE.SpotLight(0xffffff, 22, 18, Math.PI / 3.2, 0.7, 1.6);
   key.position.set(0.5, H - 0.7, 1.2);
   key.target.position.set(0, 0, -0.5);
@@ -438,6 +454,8 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   const rimGeo = keep(new THREE.CircleGeometry(0.2, 24));
   const bandGeo = keep(new THREE.CylinderGeometry(0.368, 0.368, 0.2, 32, 1, true));
   const blanket = keep(new THREE.MeshStandardMaterial({ color: o.kit ? new THREE.Color(o.kit.blanket) : new THREE.Color(team).multiplyScalar(0.8), roughness: 0.92, side: THREE.DoubleSide }));
+  const stripeGeo = keep(new THREE.CylinderGeometry(0.371, 0.371, 0.03, 32, 1, true));
+  const compound = [0xe2312b, 0xf3c41b, 0xeeeeee].map((c) => keep(new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, side: THREE.DoubleSide })));
   const rightX = W / 2 - 0.6;
   for (let r = 0; r < 3; r++) {
     for (let k = 0; k < 4; k++) {
@@ -446,7 +464,10 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
       const t = new THREE.Mesh(tyreGeo, mat.rubber);
       t.castShadow = t.receiveShadow = true;
       const band = new THREE.Mesh(bandGeo, blanket);
-      g.add(t, band);
+      // the compound's colour on the blanket (soft red, medium yellow, hard white), a rack to each
+      const stripe = new THREE.Mesh(stripeGeo, compound[r]);
+      stripe.position.y = 0.075;
+      g.add(t, band, stripe);
       for (const sy of [-1, 1]) {
         const sw = new THREE.Mesh(sideGeo, mat.rubber);
         sw.rotation.x = -sy * (Math.PI / 2);
@@ -474,6 +495,22 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
 
   // ── The car's stands (the caller sets the car on them): front and rear stands, a spare nose ──
   const carSpot = new THREE.Vector3(0, 0.12, -0.6);
+  // ── What hangs over and round the car, the opening to the back, the headsets, the partners (garage-rig.ts) ──
+  const rig = buildGarageRig({
+    group,
+    W,
+    D,
+    H,
+    carSpot,
+    mats: { dark: mat.dark, steel: mat.steel, white: mat.white, team: mat.team, light: mat.light, rubber: mat.rubber, handle: mat.handle },
+    keep,
+    lite,
+    carIn: o.stands !== false,
+    areaLights: o.areaLights !== false,
+    accent,
+    screen: (seed, kind) => screenTexture(accent, seed, kind),
+    doorway,
+  });
   if (o.stands !== false) {
     box(0.5, 0.12, 0.3, mat.steel, 0, 0.06, carSpot.z + 3.1);
     box(0.5, 0.12, 0.3, mat.steel, 0, 0.06, carSpot.z - 2.1);
@@ -482,7 +519,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
 
   return {
     group,
-    screens: [big, ...screens.filter((t) => t !== big)],
+    screens: [big, ...screens.filter((t) => t !== big), ...(rig.driverScreen ? [rig.driverScreen] : [])],
     carSpot,
     spots: {
       engineer: { p: new THREE.Vector3(-W / 2 + 1.75, 0, -1.6), yaw: Math.PI / 2 + 0.35 },
@@ -494,7 +531,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
       under: { p: new THREE.Vector3(-0.95, 0, carSpot.z + 2.2), yaw: Math.PI / 2 },
     },
     update(timeS) {
-      void timeS;
+      rig.update(timeS);
     },
     dispose() {
       group.removeFromParent();

@@ -271,7 +271,7 @@ without AI, offline and off, and holds for the engineer's radio.
 | System | Changed scores | Why |
 |---|---|---|
 | Pit stop (race) | Visual 5→6, animation 4→5, gameplay 7→8, integration 7→8 | Nose change, sounds, clearance, plan and decisions from the Paddock |
-| Pit crew and people | Animation 4→6→7, visual 5→7 (gloves and boots) | No clipping, measured; a spring under every pose (weight, overshoot, settle); breathing, weight shifts and a stance of its own for each; they watch the car in and out; the gun's rattle, the jack man's heave, the tyre men taking the weight; the gun in the gunner's hand |
+| Pit crew and people | Animation 4→6→7→8, visual 5→7→8 (gloves and boots; faces) | No clipping, measured; a spring under every pose (weight, overshoot, settle); breathing, weight shifts and a stance of its own for each; they watch the car in and out; the gun's rattle, the jack man's heave, the tyre men taking the weight; the gun in the gunner's hand |
 | Pit equipment (new row) | Visual 4→6 | A modern wheel gun (grip, D-handle, collar, hex socket), its hose hanging from an air gantry over the box out to the garage front |
 | Team kits and creator skin packs (new) | Gameplay 6, UX 7, integration 8, modding 8 | Six original kits, packages' kits (`kits` in mod.json), the player's own made in the Paddock, exported as a package or published for review; crew and garage, Paddock and race |
 | Generated circuits | Environment 3→8, gameplay 6→7, polish 4→6 | Flow gate, landscapes; each biome's own flora (conifer forests on the highlands, mixed woods, palms by the water, boulders and scrub in the arid lands), near and far models per tile, a drawing budget, the far woods in the land's colour, snow on high ridges, nothing under the venue's buildings; villages (a church, houses along a paved and a dirt street) and farmsteads (house, barn, silo, a track out) in each biome's style, the trees clear of them; the same for a real circuit drawn without its model; towns and cities (shops, flats, glass towers, warehouses, a filling station, street grids); cars on every street and road, people on a town's pavements, street lamps, windows lit room by room at night |
@@ -294,6 +294,21 @@ breaks into a run past 3 m/s. Pit crew and people: animation 6→7. Their faces 
 mask, not a sculpted, rigged face). The booth keeps every line it makes on the player's computer (the browser's Cache
 Storage, 600 lines, oldest out): a line said before plays at once, and when the neural voice rests on a slow computer
 its cached lines still play in it; only lines new to that computer fall back to the browser's voice.
+
+Fifth pass, 17 December: faces up close and the garage after real ones.
+- Faces: the eyes have a white, an iris and a pupil; they look at you when you come near and in front of them, and
+  move in the small quick jumps eyes make; eyelids rest over the top of the iris, follow the eyes' pitch and blink
+  every few seconds (sometimes twice); the jaw moves when a person talks to you (the one you went to see), the brows
+  lift on a greeting. Hair and brows are drawn in the person's own hair colour (a team's colour reached them through
+  a lossy texture before: a green hairline), the crop has strands, a lash line darkens each lid, skin has its own
+  smoother surface with a little warmth in shadow, and engineers and mechanics wear radio headsets with a boom mic.
+  The models' textures are now lossless. Checked by `verify-people-faces` and close-up stills.
+- The garage (docs/garage-reference.md): the overhead gantry with light bars, coiled air lines, power panels, the
+  extraction duct, the driver's monitor and the umbilical into the car; cooling fans at the sidepods; the opening
+  in the back partition to the spares; the headset rack; partner boards; the tyres' compound stripes; brighter fill.
+- Scores: pit crew and people visual 7→8, animation 7→8 (the face's life); Paddock garage visual 7→8.
+- What still keeps faces short of a film's: a game-resolution mesh (about 9,000 triangles) with no mouth shapes for
+  speech (the jaw opens, the lips do not form words) and no wrinkles that move.
 
 Backlog noted: commentary and the engineer are English only. Other languages need their own line library, voices and
 name pronunciation, not a translation.
