@@ -501,6 +501,68 @@ const _fe = new THREE.Euler();
 const _fv = new THREE.Vector3();
 const _fv2 = new THREE.Vector3();
 
+// ── Headsets ──
+
+const headsetMats = { band: new THREE.MeshStandardMaterial({ color: 0x17181c, roughness: 0.45, metalness: 0.3 }), cup: new THREE.MeshStandardMaterial({ color: 0x1d1f24, roughness: 0.55 }), pad: new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.9 }) };
+
+/**
+ * A team radio headset on a person without a helmet: the band over the crown, a cup over each ear, a boom mic from the
+ * left cup toward the mouth, the cups' outer caps in `accent`. Sized from the person's own head (the hair shell and the
+ * eyes) and carried by the head bone. Call before the person is posed (at rest)
+ */
+export function addHeadset(person: THREE.Object3D, accent: string): void {
+  if (person.getObjectByName("headset")) return;
+  const head = person.getObjectByName("head") as THREE.Bone | undefined;
+  const hair = person.getObjectByName("hair") as THREE.Mesh | undefined;
+  const eyes = new THREE.Box3();
+  person.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && /^eye[LR](_\d+)?$/.test(o.parent?.name ?? "")) eyes.expandByObject(o);
+  });
+  if (!head || !hair || eyes.isEmpty()) return;
+  person.updateMatrixWorld(true);
+  const hb = new THREE.Box3().expandByObject(hair);
+  const eye = eyes.getCenter(new THREE.Vector3());
+  const half = (hb.max.x - hb.min.x) / 2 + 0.006;
+  const earY = eye.y - 0.03, earZ = eye.z - 0.085, top = hb.max.y + 0.004;
+  const g = new THREE.Group();
+  g.name = "headset";
+  // the band: half an ellipse over the crown, from cup to cup
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 24; i++) {
+    const a = (i / 24) * Math.PI;
+    pts.push(new THREE.Vector3(Math.cos(a) * half, Math.sin(a) * (top - earY), 0));
+  }
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.007, 6, false), headsetMats.band));
+  const capMat = new THREE.MeshStandardMaterial({ color: accent, roughness: 0.35 });
+  for (const sx of [-1, 1]) {
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.035, 0.026, 20), headsetMats.cup);
+    cup.rotation.z = Math.PI / 2;
+    cup.position.set(sx * (half + 0.006), 0, 0);
+    const pad = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.008, 6, 18), headsetMats.pad);
+    pad.rotation.y = Math.PI / 2;
+    pad.position.set(sx * (half - 0.008), 0, 0);
+    const cap = new THREE.Mesh(new THREE.CircleGeometry(0.026, 18), capMat);
+    cap.rotation.y = sx * (Math.PI / 2);
+    cap.position.set(sx * (half + 0.022), 0, 0);
+    g.add(cup, pad, cap);
+  }
+  // the boom: from the left cup forward and down to the corner of the mouth
+  const boom = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(half + 0.01, -0.01, 0.01), new THREE.Vector3(half - 0.005, -0.045, 0.07), new THREE.Vector3(0.03, -0.075, 0.105)]), 12, 0.0035, 5, false),
+    headsetMats.band
+  );
+  const mic = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), headsetMats.pad);
+  mic.position.set(0.03, -0.075, 0.105);
+  g.add(boom, mic);
+  for (const c of g.children) c.castShadow = true;
+  // carried by the head: its place at rest in the head bone's frame
+  const at = new THREE.Vector3(0, earY, earZ);
+  person.localToWorld(at);
+  g.position.copy(head.worldToLocal(at));
+  g.quaternion.copy(head.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(person.getWorldQuaternion(new THREE.Quaternion())));
+  head.add(g);
+}
+
 // ── Posing ──
 
 

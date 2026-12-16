@@ -9,7 +9,7 @@
 import * as THREE from "three";
 import type { PitBox } from "@/lib/sim/pit/pit-lane";
 import { createTeamGarage, type TeamGarage } from "./team-garage";
-import { loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
+import { loadPersonModel, addHeadset, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import type { KitColours } from "@/lib/mods/team-kit";
 import { attention, copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
 
@@ -83,6 +83,7 @@ export function createRaceGarage(team: RaceGarageTeam, box: PitBox, garageSide: 
         const model = await loadPersonModel(c0.model);
         if (disposed) return;
         const { object, rig } = await makePerson(model);
+        addHeadset(object, team.kit?.accent ?? team.colour);
         teamClothes(object, team.kit ?? team.colour, c0.skin);
         object.position.copy(c0.spot.p);
         object.rotation.y = c0.spot.yaw;

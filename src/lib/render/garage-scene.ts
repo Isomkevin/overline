@@ -21,7 +21,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { createTeamGarage, GARAGE_D, GARAGE_W, type TeamGarage } from "./team-garage";
-import { loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
+import { addHeadset, loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import { withBasePath } from "@/lib/base-path";
 import { attention, copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
 import { createPitCrewVisual, type PitCrewVisual } from "./pit-crew-visual";
@@ -271,6 +271,7 @@ export class GarageScene {
         const model = await loadPersonModel(c.model);
         if (this.disposed) return;
         const { object, rig } = await makePerson(model);
+        addHeadset(object, this.data.kit?.accent ?? this.data.colour);
         teamClothes(object, this.data.kit ?? this.data.colour, c.skin);
         object.position.copy(c.at);
         if (c.lying) object.rotation.set(-Math.PI / 2, c.yaw, 0, "YXZ");
