@@ -978,8 +978,8 @@ check("the MFD's Pit tab: up / down pick a row, left / right change it, and a pl
     }
     return null;
   };
-  assert.deepEqual(stopWith(false), { compound: 'hard', repair: false }, 'the stop fits the hards picked and leaves the damage');
-  assert.deepEqual(stopWith(true), { compound: 'hard', repair: true }, '…and repairs it when asked');
+  assert.deepEqual(stopWith(false), { compound: 'hard', repair: false, wing: false }, 'the stop fits the hards picked and leaves the damage (no new wing ordered)');
+  assert.deepEqual(stopWith(true), { compound: 'hard', repair: true, wing: false }, '…and repairs it when asked');
 });
 
 check('the MFD button as in the F1 games: a tap walks the tabs on release, a hold opens or closes the MFD', () => {
