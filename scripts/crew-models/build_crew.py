@@ -209,13 +209,21 @@ def build(bpy, name, Vraw, VT, faces, skel, weights, clothes, font):
         P[foot] += N[foot] * 0.011
         N = normals(P, tris_v)
 
-    hipY = joint("pelvis.L____head")[1] if "pelvis.L____head" in skel["joints"] else P[:, 1].max() * 0.53
-    chestZ = P[:, 2]
     eyeY = (joint("eye.L____head")[1] + joint("eye.R____head")[1]) / 2
     eyeX = abs(joint("eye.L____head")[0])
-    tex = paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY, eyeX)
-    # skin is where the three masks add to nothing (an opaque texture: a browser premultiplies a transparent one's colour away)
-    Image.fromarray((np.clip(tex[:, :, :3], 0, 1) * 255).astype(np.uint8), "RGB").save(os.path.join(OUT, f"{name}-mask.png"))
+    eyes3 = (joint("eye.L____head"), joint("eye.R____head"))
+    male = not name.endswith("-f")
+    # The clothes as cloth: off the body by their thickness, creased at the joints, with a step at every hem and cuff
+    P0 = P.copy()
+    P = cloth(P, N, region, clothes, eyeY, joint, nbrs, len(name))
+    N = normals(P, tris_v)
+    # paint on the body's own surface (its positions decide the rules), the cloth's shape carries the colours
+    tex = paint(P0, normals(P0, tris_v), tris_v, tris_uv, VT, region, clothes, font, name, eyeY, eyeX, eyes3, male)
+    # skin is where the three masks add to nothing; the alpha carries the skin's shading (0.5..1: never lower, as a
+    # browser premultiplies a transparent texel's colour away)
+    rgba = np.concatenate([np.clip(tex[:, :, :3], 0, 1), 0.5 + 0.5 * np.clip(tex[:, :, 3:4], 0, 1)], axis=2)
+    Image.fromarray((rgba * 255).astype(np.uint8), "RGBA").save(os.path.join(OUT, f"{name}-mask.png"))
+    hairmask = hair_mask(P0, normals(P0, tris_v), region, eyeY) if clothes in ("shirt", "overalls") else None
 
     # ── Blender: mesh, armature, weights, decimation, helmet, export ──
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -284,6 +292,8 @@ def build(bpy, name, Vraw, VT, faces, skel, weights, clothes, font):
     bsdf.inputs["Roughness"].default_value = 0.72
     ob.data.materials.append(mat)
 
+    if hairmask is not None:
+        hair(bpy, rig, P, N, tris_v, hairmask, nbrs, bun=(not male), eyeY=eyeY)
     if clothes in ("shirt", "overalls"):
         eyes(bpy, rig, Vraw * SCALE - np.array([0.0, (Vraw * SCALE)[:, 1].min(), 0.0]), faces, joint)
     if clothes == "suit":
@@ -393,6 +403,118 @@ def eyes(bpy, rig, V, faces, joint):
         ob.parent = rig
         a = ob.modifiers.new("Armature", "ARMATURE")
         a.object = rig
+
+
+def hair_mask(P, N, region, eyeY):
+    """The scalp the hair grows on: the head above the forehead and round the back, to the nape"""
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    return (region == "head") & (((y > eyeY + 0.045) & ((N[:, 2] < 0.55) | (y > eyeY + 0.075))) | ((N[:, 2] < -0.2) & (y > eyeY - 0.03)))
+
+
+def fold_field(P, seed):
+    """A creasing field over the body: a few dozen plane waves at cloth's scale, -1..1"""
+    rng = np.random.default_rng(seed)
+    f = np.zeros(len(P))
+    for _ in range(24):
+        d = rng.normal(size=3)
+        d /= np.linalg.norm(d)
+        k = rng.uniform(25, 70)
+        f += np.sin(P @ d * k + rng.uniform(0, 6.28)) * (30 / k)
+    return f / np.abs(f).max()
+
+
+def cloth(P, N, region, clothes, eyeY, joint, nbrs, seed):
+    """
+    The garments as cloth off the body: a race suit 8 mm thick (a little more over the belt), a shirt 13 mm loose over
+    the torso and sleeves, trousers 10 mm; folds where a garment bunches (inside the elbows and knees, the waist, the
+    armpits, the small of the back), a softer crease everywhere else. Where a garment ends (a cuff, a hem, the collar)
+    the step down to the skin is left as it is: an edge with its own thickness.
+    """
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    ax = np.abs(x)
+    th = np.zeros(len(P))
+    if clothes in ("suit", "overalls"):
+        covered = ~np.isin(region, ["head", "hand", "foot"])
+        if clothes == "overalls":
+            covered &= ~((region == "neck") & (y > eyeY - 0.17))
+        else:
+            covered |= region == "head"  # (the balaclava, under the helmet: no lift)
+            covered &= region != "head"
+        th[covered] = 0.008
+        th[covered & (y > joint("spine05____head")[1] - 0.02) & (y < joint("spine05____head")[1] + 0.03)] += 0.004
+    else:
+        shirt = np.isin(region, ["torso", "upperarm", "forearm", "neck"]) & (ax < 0.255) & (y < eyeY - 0.175) & (y >= eyeY - 0.62)
+        trousers = (np.isin(region, ["thigh", "shin"]) | ((region == "torso") & (y < eyeY - 0.62))) & (y > 0.1)
+        th[shirt] = 0.013
+        th[trousers] = 0.01
+    joints = []
+    for j in ("lowerarm01.L____head", "lowerarm01.R____head", "lowerleg01.L____head", "lowerleg01.R____head", "spine05____head", "upperarm01.L____head", "upperarm01.R____head"):
+        try:
+            joints.append(joint(j))
+        except KeyError:
+            pass
+    near = np.zeros(len(P))
+    for j in joints:
+        d2 = ((P - j) ** 2).sum(axis=1)
+        near = np.maximum(near, np.exp(-d2 / (0.09 ** 2)))
+    f = fold_field(P, seed)
+    # rings round the limbs at the joints (the cloth bunching), softer creases elsewhere
+    ring = np.sin(y * 95 + f * 2.5)
+    disp = th + (th > 0) * (0.0055 * near * ring + 0.0018 * f)
+    # the displacement smoothed a little across the surface, so creases are folds, not noise
+    dd = disp.copy()
+    for _ in range(2):
+        dd = np.array([dd[nb].mean() * 0.5 + dd[i] * 0.5 if len(nb) else dd[i] for i, nb in enumerate(nbrs)])
+    dd[th == 0] = 0
+    return P + N * dd[:, None]
+
+
+def hair(bpy, rig, P, N, tris_v, mask, nbrs, bun, eyeY):
+    """
+    Hair as a shell on the scalp, 6 mm off it with a little lift and fall (a short crop's texture), a bun at the back
+    for a long-haired person, rigid on the head; a dark brown-black with a soft sheen
+    """
+    keep = np.array([mask[a] and mask[b] and mask[c] for a, b, c in tris_v])
+    T = tris_v[keep]
+    if len(T) == 0:
+        return
+    used = np.unique(T)
+    loc = {v: i for i, v in enumerate(used)}
+    rng = np.random.default_rng(3)
+    lift = 0.006 + rng.uniform(0, 0.0025, len(used))
+    H = P[used] + N[used] * lift[:, None]
+    Tn = np.vectorize(loc.get)(T)
+    verts = H
+    tris = Tn.tolist()
+    if bun:
+        c = np.array([0.0, eyeY + 0.035, P[mask][:, 2].min() - 0.028])
+        u, v = np.meshgrid(np.linspace(0, np.pi, 10), np.linspace(0, 2 * np.pi, 16))
+        sph = np.stack([np.sin(u) * np.cos(v), np.cos(u), np.sin(u) * np.sin(v)], axis=-1).reshape(-1, 3) * np.array([0.05, 0.045, 0.045]) + c
+        base = len(verts)
+        verts = np.concatenate([verts, sph])
+        R, C = 16, 10
+        for i in range(R - 1):
+            for j in range(C - 1):
+                a = base + i * C + j
+                tris += [[a, a + C, a + 1], [a + 1, a + C, a + C + 1]]
+    me = bpy.data.meshes.new("hair")
+    me.from_pydata(np.stack([verts[:, 0], -verts[:, 2], verts[:, 1]], axis=1).tolist(), [], tris)
+    me.update()
+    m = bpy.data.materials.new("hair")
+    m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (0.02, 0.015, 0.012, 1)
+    b.inputs["Roughness"].default_value = 0.55
+    me.materials.append(m)
+    for poly in me.polygons:
+        poly.use_smooth = True
+    ob = bpy.data.objects.new("hair", me)
+    bpy.context.scene.collection.objects.link(ob)
+    vg = ob.vertex_groups.new(name="head")
+    vg.add(list(range(len(me.vertices))), 1.0, "REPLACE")
+    ob.parent = rig
+    a = ob.modifiers.new("Armature", "ARMATURE")
+    a.object = rig
 
 
 def neighbours(n, tris):
@@ -538,7 +660,39 @@ def regionof(bone):
     return "torso"
 
 
-def paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY=1.6, eyeX=0.03):
+def skin_shade(pts, nrm, eyeY, eyes3, male, seed):
+    """
+    The skin's shading, 0..1 (1: the person's own tone): fine pores and a slow mottle, the eye sockets and lid creases a
+    little deeper, the lips darker (the game warms the darker shades toward red), the nostrils, a stubble shadow on a
+    man's jaw and upper lip
+    """
+    rng = np.random.default_rng(seed)
+    x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
+    s = np.ones(len(pts), np.float32)
+    # pores and mottle: plane waves at two scales
+    for k, a in ((900, 0.022), (420, 0.02), (60, 0.035)):
+        for _ in range(3):
+            d = rng.normal(size=3)
+            d /= np.linalg.norm(d)
+            s -= a * (0.5 + 0.5 * np.sin(pts @ d * k + rng.uniform(0, 6.28)))
+    eL, eR = eyes3
+    for e in (eL, eR):
+        d = np.sqrt(((pts - e) ** 2).sum(axis=1))
+        s -= 0.16 * np.exp(-((d / 0.024) ** 2))
+    mouthY = eyeY - 0.079
+    front = nrm[:, 2] > 0.35
+    lips = ((x / 0.027) ** 2 + ((y - mouthY) / 0.0095) ** 2 < 1) & front
+    s[lips] -= 0.2
+    nost = ((np.abs(np.abs(x) - 0.011) < 0.005) & (np.abs(y - (eyeY - 0.052)) < 0.004)) & (nrm[:, 1] < -0.2)
+    s[nost] -= 0.3
+    if male:
+        jaw = (y < eyeY - 0.06) & (y > eyeY - 0.135) & (nrm[:, 2] > -0.3) & ~lips
+        speck = 0.5 + 0.5 * np.sin(pts @ np.array([0.3, 0.9, 0.2]) * 1300) * np.sin(pts @ np.array([0.8, -0.2, 0.5]) * 1700)
+        s[jaw] -= 0.07 + 0.05 * speck[jaw]
+    return np.clip(s, 0, 1)
+
+
+def paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY=1.6, eyeX=0.03, eyes3=None, male=True):
     """The clothes' masks in UV space: R the team's colour, G dark trim, B white; for skin, a separate colour (A = 1)"""
     H = P[:, 1].max() - P[:, 1].min()
     y0 = P[:, 1].min()
@@ -672,14 +826,23 @@ def paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY=1.6, eyeX
                     out[:, 0], out[:, 1], out[:, 2] = team, dark, white
         return out
 
-    img = rasterise(VT, tris_uv, tris_v, P, N, colour, TEX)
+    def colour_and_skin(pts, nrm, tri):
+        out = colour(pts, nrm, tri)
+        out[:, 3] = 1.0
+        if eyes3 is not None and clothes in ("shirt", "overalls"):
+            bare = out[:, :3].sum(axis=1) < 0.5
+            if bare.any():
+                out[bare, 3] = skin_shade(pts[bare], nrm[bare], eyeY, eyes3, male, len(name))
+        return out
+
+    img = rasterise(VT, tris_uv, tris_v, P, N, colour_and_skin, TEX)
     return dilate(img)
 
 
 def dilate(img, rounds=12):
     """Bleeds each UV island's colours outward into the empty texels round it, so filtering and mipmaps at the
     islands' edges never pick up a neighbour's colour (a coloured line along every seam)"""
-    filled = img[:, :, :3].sum(axis=2) + img[:, :, 3] > 0
+    filled = img[:, :, :3].sum(axis=2) + img[:, :, 3] > 0  # (every painted texel has its alpha set)
     out = img.copy()
     for _ in range(rounds):
         acc = np.zeros_like(out)

@@ -33,7 +33,7 @@ scene.background = new THREE.Color(0x1a1c20);
 const pm = new THREE.PMREMGenerator(renderer);
 scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.35;
-const garage = createTeamGarage({ colour: TEAM, number: "01", name: "Overline Racing" });
+const garage = createTeamGarage({ colour: TEAM, number: "01", name: "Overline Racing", reflections: true });
 scene.add(garage.group);
 const camera = new THREE.PerspectiveCamera(38, W / H, 0.05, 100);
 const composer = new EffectComposer(renderer);

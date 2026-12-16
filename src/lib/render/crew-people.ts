@@ -9,6 +9,7 @@
  */
 import * as THREE from "three";
 import type { Pose } from "./pit-crew-rig";
+import { withBasePath } from "@/lib/base-path";
 
 const DARK = new THREE.Color(0x15171c);
 const WHITE = new THREE.Color(0xf1f2f4);
@@ -70,8 +71,12 @@ function kitTexture(mask: THREE.Texture, colour: string, skinTone: number): THRE
   for (let i = 0; i < d.length; i += 4) {
     const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
     const a = Math.max(0, 1 - r - g - b);
+    // the skin's shading from the alpha (0.5..1 → 0..1): pores, sockets, lips, stubble; darker shades warmer
+    const sh = d[i + 3] >= 128 ? Math.min(1, (d[i + 3] / 255 - 0.5) * 2) : 1;
+    const warm = 1 - sh;
     for (let k = 0; k < 3; k++) {
-      const v = r * T[k] + g * D[k] + b * Wt[k] + a * S[k];
+      const tint = k === 0 ? 1 + warm * 0.35 : 1 - warm * 0.12;
+      const v = r * T[k] + g * D[k] + b * Wt[k] + a * S[k] * (0.55 + 0.45 * sh) * tint;
       d[i + k] = Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055));
     }
     d[i + 3] = 255;
@@ -269,7 +274,7 @@ export function loadCrewModels(): Promise<THREE.Object3D[]> {
           (u) =>
             new Promise<THREE.Object3D>((res, rej) =>
               loader.load(
-                u,
+                withBasePath(u),
                 (g) => {
                   g.scene.traverse((o) => {
                     const m = o as THREE.Mesh;
@@ -290,6 +295,37 @@ export function loadCrewModels(): Promise<THREE.Object3D[]> {
     });
   }
   return crewModels;
+}
+
+const personModels = new Map<string, Promise<THREE.Object3D>>();
+
+/** One of the people models by name (crew-a, crew-b, mech-a, staff-m, staff-f), loaded once */
+export function loadPersonModel(name: string): Promise<THREE.Object3D> {
+  let p = personModels.get(name);
+  if (!p) {
+    p = import("three/examples/jsm/loaders/GLTFLoader.js").then(
+      ({ GLTFLoader }) =>
+        new Promise<THREE.Object3D>((res, rej) =>
+          new GLTFLoader().load(
+            withBasePath(`/models/crew/${name}.glb`),
+            (g) => {
+              g.scene.traverse((o) => {
+                const m = o as THREE.Mesh;
+                if (m.isMesh) {
+                  m.castShadow = m.receiveShadow = true;
+                  m.frustumCulled = false;
+                }
+              });
+              res(g.scene);
+            },
+            undefined,
+            rej
+          )
+        )
+    );
+    personModels.set(name, p);
+  }
+  return p;
 }
 
 /** A person of its own: a clone of `model` with its own skeleton, and the rig that poses it */

@@ -15,6 +15,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
+import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 
 export interface TeamGarageOptions {
   /** The team's colour (#rrggbb) and the car's number */
@@ -24,6 +25,8 @@ export interface TeamGarageOptions {
   name?: string;
   /** Real area lights from the light panels (WebGL; a weak device draws them as emissive panels only) */
   areaLights?: boolean;
+  /** The epoxy floor's reflection of the room, the car and the people (a second render of the scene, at half size) */
+  reflections?: boolean;
 }
 
 export interface TeamGarage {
@@ -32,6 +35,9 @@ export interface TeamGarage {
   readonly carSpot: THREE.Vector3;
   /** Spots for people by name, each with a facing */
   readonly spots: Record<string, { p: THREE.Vector3; yaw: number }>;
+  /** The screens' canvases, to draw live data on (call `needsUpdate` on the texture after): the big screen on the back
+   * wall first, then the engineers' monitors along the left run, in order from the back */
+  readonly screens: THREE.CanvasTexture[];
   /** Advance the screens (their traces scroll) */
   update(timeS: number): void;
   dispose(): void;
@@ -197,6 +203,61 @@ function screenTexture(team: string, seed: number, kind: "telemetry" | "timing" 
   });
 }
 
+/**
+ * The floor's reflection, laid over the lit floor: the mirrored view blurred (a sealed epoxy floor is glossy, not a
+ * mirror), strongest at a grazing view (Fresnel), never more than a sheen over the floor's own colour
+ */
+const FLOOR_REFLECTION = {
+  name: "GarageFloorReflection",
+  uniforms: {
+    color: { value: null },
+    tDiffuse: { value: null },
+    textureMatrix: { value: null },
+    strength: { value: 0.32 },
+    blur: { value: 1 / 420 },
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv;
+    varying vec3 vWorld;
+    #include <common>
+    #include <logdepthbuf_pars_vertex>
+    void main() {
+      vUv = textureMatrix * vec4(position, 1.0);
+      vec4 w = modelMatrix * vec4(position, 1.0);
+      vWorld = w.xyz;
+      gl_Position = projectionMatrix * viewMatrix * w;
+      #include <logdepthbuf_vertex>
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float strength;
+    uniform float blur;
+    varying vec4 vUv;
+    varying vec3 vWorld;
+    #include <logdepthbuf_pars_fragment>
+    void main() {
+      #include <logdepthbuf_fragment>
+      vec2 uv = vUv.xy / vUv.w;
+      vec3 acc = vec3(0.0);
+      float tot = 0.0;
+      for (int i = -2; i <= 2; i++) {
+        for (int j = -2; j <= 2; j++) {
+          float w = 1.0 / (1.0 + float(i * i + j * j));
+          acc += texture2D(tDiffuse, uv + vec2(float(i), float(j)) * blur).rgb * w;
+          tot += w;
+        }
+      }
+      vec3 refl = acc / tot;
+      vec3 V = normalize(cameraPosition - vWorld);
+      float fres = 0.04 + 0.96 * pow(1.0 - max(V.y, 0.0), 5.0);
+      float a = clamp(strength * (0.3 + 1.7 * fres), 0.0, 0.8);
+      gl_FragColor = vec4(refl, a);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+};
+
 export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   const group = new THREE.Group();
   group.name = "team-garage";
@@ -237,6 +298,22 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   floor.position.set(0, 0, 0);
   floor.receiveShadow = true;
   group.add(floor);
+  if (o.reflections) {
+    const refl = new Reflector(keep(new THREE.PlaneGeometry(W, D)), {
+      textureWidth: 1024,
+      textureHeight: 1024,
+      clipBias: 0.003,
+      multisample: 0,
+      shader: FLOOR_REFLECTION,
+    });
+    refl.rotation.x = -Math.PI / 2;
+    refl.position.y = 0.002;
+    const rm = refl.material as THREE.ShaderMaterial;
+    rm.transparent = true;
+    rm.depthWrite = false;
+    group.add(refl);
+    disposables.push({ dispose: () => refl.dispose() });
+  }
   // back wall (-Z), side walls, ceiling
   const back = new THREE.Mesh(keep(new THREE.PlaneGeometry(W, H)), mat.wall);
   back.position.set(0, H / 2, -D / 2);
@@ -379,6 +456,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
 
   return {
     group,
+    screens: [big, ...screens.filter((t) => t !== big)],
     carSpot,
     spots: {
       engineer: { p: new THREE.Vector3(-W / 2 + 1.75, 0, -1.6), yaw: Math.PI / 2 + 0.35 },

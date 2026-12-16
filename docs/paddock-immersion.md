@@ -71,3 +71,18 @@ part for every crew (≈26 draws for five crews), garages two meshes.
 3. **Continuity test**: a decision in one place (a part fitted, a crew hired, a protest lodged) seen everywhere it
    matters (the car, the stop, the hearing, the paddock's talk). Partly passing: a crew hired in the Factory times the
    next round's stops; the rest with stages 2-4.
+
+## The garage (Paddock)
+
+The Paddock opens on the team's own 3D garage (`src/lib/render/garage-scene.ts`, `src/components/paddock/GarageView.tsx`):
+the car on stands with a wheel off and a mechanic under the nose, the pit crew at work, the technical director, the
+strategist at the monitors and the regulations lead at the desk. The big screen shows the live championship, the
+monitors the budget and the parts fitted. Stations (Overview, The car, Engineering, Strategy, Regulations, Tyre bay)
+fly the camera there; Walk turns on WASD with drag-to-look, kept inside the room. Clicking a person opens their page.
+The floor reflects (blurred, Fresnel-weighted `Reflector`), lit by area lights with GTAO and a little bloom.
+
+People (`scripts/crew-models/build_crew.py`, MakeHuman CC0) now carry cloth modelled on the body (suits and shirts
+standing off the skin, with folds and joint creases), a modelled hair shell (with a bun on the women) and painted skin
+detail: pores, mottling, eye sockets, lips, nostrils and stubble, carried in the mask's alpha so teams still recolour
+the kit. The pit HUD's servicing panel shows each corner's wheel job and the jacks as the crew works, and names a
+fumbled job where it happened.

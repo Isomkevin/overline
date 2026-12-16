@@ -15,6 +15,47 @@ import { COMPOUNDS } from "@/components/ui/badges/compounds";
 import { useUnits } from "@/lib/settings/ui-prefs";
 import { HEIGHT_LABEL, heightIn, SPEED_LABEL, speedIn } from "@/lib/settings/units";
 import { HUD_GLASS } from "./hud-format";
+import { CORNERS, serviceStateAt, type ServicePlan } from "@/lib/sim/pit/pit-crew";
+
+/**
+ * The crew at work, as the plan has it now: the car from above with each corner's wheel lit by its job (nut off,
+ * wheel off, new wheel on, done), the jacks, and a job that has gone wrong called out where it happened
+ */
+const CrewStrip: React.FC<{ plan: ServicePlan; elapsedS: number }> = ({ plan, elapsedS }) => {
+  const st = serviceStateAt(plan, elapsedS);
+  const colour = (c: (typeof st.corners)[number]) =>
+    c === "done" ? "var(--color-lc-gain)" : c === "waiting" ? "var(--color-lc-titanium)" : c === "wheel-off" ? "var(--color-lc-loss)" : "var(--color-lc-volt, #ccff00)";
+  const err = plan.error && elapsedS > (plan.error.corner ? (plan.corners[CORNERS.indexOf(plan.error.corner)]?.gunOffS ?? 0) + 0.4 : plan.jackDownS - 0.2) ? plan.error : null;
+  return (
+    <div className="flex items-center gap-3">
+      <svg viewBox="0 0 60 92" width={30} height={46} aria-hidden>
+        <rect x={23} y={8} width={14} height={76} rx={6} fill="var(--color-lc-titanium)" opacity={st.jacked ? 1 : 0.6} />
+        {[
+          [6, 18],
+          [44, 18],
+          [6, 62],
+          [44, 62],
+        ].map(([x, y], i) => (
+          <rect key={i} x={x} y={y} width={10} height={14} rx={2.5} fill={colour(st.corners[i] ?? "done")} />
+        ))}
+        <rect x={20} y={1} width={20} height={4} rx={2} fill={st.jacked ? "var(--color-lc-volt, #ccff00)" : "var(--color-lc-fog)"} />
+        <rect x={20} y={87} width={20} height={4} rx={2} fill={st.jacked ? "var(--color-lc-volt, #ccff00)" : "var(--color-lc-fog)"} />
+      </svg>
+      <div className="grid flex-1 grid-cols-4 gap-1 text-center">
+        {CORNERS.map((c, i) => (
+          <span key={c} className="lc-data rounded-sm py-0.5 text-[10px] leading-none" style={{ background: colour(st.corners[i] ?? "done"), color: "var(--color-lc-void)" }}>
+            {c}
+          </span>
+        ))}
+        {err && (
+          <span className="col-span-4 text-left text-[11px] font-semibold text-lc-loss-ink">
+            {err.kind === "sticky-nut" ? `Sticky nut ${err.corner ?? ""}` : err.kind === "cross-thread" ? `Cross-threaded ${err.corner ?? ""}` : err.kind === "jack-slip" ? "Jack slipped" : "Unsafe release"}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
 
 export const PitStopOverlay: React.FC<{ telemetry: CarTelemetry; limiterKey?: string }> = ({ telemetry, limiterKey }) => {
   const tx = useTranslations("hud.pit");
@@ -70,6 +111,7 @@ export const PitStopOverlay: React.FC<{ telemetry: CarTelemetry; limiterKey?: st
             style={{ transform: `scaleX(${done})` }}
           />
         </span>
+        {pit.plan && <CrewStrip plan={pit.plan} elapsedS={pit.serviceElapsedS ?? 0} />}
       </div>
     );
   }

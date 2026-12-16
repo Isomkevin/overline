@@ -36,6 +36,8 @@ import {
 import { PADDOCK_CSS } from "./paddock-css";
 import { devEffectLine } from "@/lib/paddock/paddock-race";
 import { TechPanel, type TechActions } from "./TechPanel";
+import { GarageView } from "./GarageView";
+import type { GarageData } from "@/lib/render/garage-scene";
 import { TECH_KEY, demoRound, loadDemoTech, loadTech, resetTech, saveTech, type SavedWorld } from "@/lib/paddock/tech/store";
 import { commission, defend, fitPart, hireStaff, protest, unfitPart, type ActionResult } from "@/lib/paddock/tech/world";
 import { techSummary } from "@/lib/paddock/tech/summary";
@@ -273,6 +275,25 @@ export function Paddock() {
     return () => window.removeEventListener("keydown", k);
   }, []);
 
+  // The garage's data: the team's colour and the championship from the technical world, the parts on the car, the
+  // Paddock's people (render/garage-scene.ts)
+  const garageData = useMemo<GarageData | null>(() => {
+    if (!ctx || !save || !world) return null;
+    const me = world.teams.find((t) => t.player);
+    return {
+      colour: me?.colour ?? "#ccff00",
+      number: "01",
+      teamName: ctx.team,
+      standings: [...world.teams]
+        .sort((a, b) => b.points - a.points)
+        .map((t) => ({ name: t.player ? ctx.team : t.name, points: t.points, colour: t.colour, player: t.player })),
+      budgetK: save.budgetK,
+      parts: (me?.fitted ?? []).map((id) => partById(id)?.name ?? id),
+      nextRound: ctx.nextRound?.circuit,
+      staff: (["td", "strategist", "loophole"] as StaffId[]).map((id) => ({ id, name: STAFF[id].name, role: STAFF[id].role })),
+    };
+  }, [ctx, save, world]);
+
   if (!ctx || !save)
     return (
       <div className="lc-menu-screen fixed inset-0 grid place-items-center bg-lc-void text-lc-volt">
@@ -310,6 +331,8 @@ export function Paddock() {
             </span>
           </div>
         </header>
+
+        {garageData && <GarageView data={garageData} onPerson={(id) => setActive(id as StaffId)} />}
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat label="Championship" value={`P${ctx.championship.position}`} sub={`${ctx.championship.points} pts · top ${ctx.championship.promotionTop} promoted`} />
