@@ -50,6 +50,9 @@ export interface TeamGarage {
   /** The screens' canvases, to draw live data on (call `needsUpdate` on the texture after): the big screen on the back
    * wall first, then the engineers' monitors along the left run, in order from the back */
   readonly screens: THREE.CanvasTexture[];
+  /** The opening into the back of the garage, and the guests' viewing area (for the walking camera) */
+  readonly doorway: { x: number; w: number; h: number };
+  readonly viewing: { x0: number; x1: number; z0: number; z1: number } | null;
   /** Advance the screens (their traces scroll) */
   update(timeS: number): void;
   dispose(): void;
@@ -283,7 +286,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   const teamC = new THREE.Color(team);
 
   const mat = {
-    floor: keep(new THREE.MeshStandardMaterial({ map: keep(floorTexture(accent, o.number, o.kit?.floor)), roughness: 0.28, metalness: 0.0 })),
+    floor: keep(new THREE.MeshStandardMaterial({ map: keep(floorTexture(accent, o.number, o.kit?.floor)), roughness: 0.36, metalness: 0.0 })),
     wall: keep(new THREE.MeshStandardMaterial({ map: keep(wallTexture(team, o.number, o.kit?.wordmark || o.name || "Overline")), roughness: 0.55 })),
     white: keep(new THREE.MeshStandardMaterial({ color: 0xeceef1, roughness: 0.45 })),
     grey: keep(new THREE.MeshStandardMaterial({ color: 0x3a3e46, roughness: 0.6 })),
@@ -403,7 +406,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   }
   // soft fill and a shadow-casting key from above the car (the Paddock's own room only)
   if (!lite) group.add(new THREE.HemisphereLight(0xf4f6ff, 0x8a8c90, 0.62));
-  const key = new THREE.SpotLight(0xffffff, 22, 18, Math.PI / 3.2, 0.7, 1.6);
+  const key = new THREE.SpotLight(0xffffff, 15, 18, Math.PI / 3.2, 0.7, 1.6);
   key.position.set(0.5, H - 0.7, 1.2);
   key.target.position.set(0, 0, -0.5);
   key.castShadow = true;
@@ -510,6 +513,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
     accent,
     screen: (seed, kind) => screenTexture(accent, seed, kind),
     doorway,
+    viewingX: -1.8,
   });
   if (o.stands !== false) {
     box(0.5, 0.12, 0.3, mat.steel, 0, 0.06, carSpot.z + 3.1);
@@ -521,6 +525,8 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
     group,
     screens: [big, ...screens.filter((t) => t !== big), ...(rig.driverScreen ? [rig.driverScreen] : [])],
     carSpot,
+    doorway,
+    viewing: rig.viewing,
     spots: {
       engineer: { p: new THREE.Vector3(-W / 2 + 1.75, 0, -1.6), yaw: Math.PI / 2 + 0.35 },
       engineer2: { p: new THREE.Vector3(-W / 2 + 1.6, 0, 0.6), yaw: -Math.PI / 2 + 2.4 },

@@ -14,12 +14,13 @@ press's own guides to the garage (sources at the end).
 | Cooling fans at the car while it sits in the garage | Two fans on stands at the sidepods, turning |
 | Tyres in colour-coded warming blankets | Racks of tyres in the team's blankets, each rack with its compound's stripe (soft red, medium yellow, hard white) |
 | A wall of headsets, each under a name | A rack of ten headsets under a label strip, beside the opening to the back |
-| The back of the garage, larger than the front: spares (wings, floors, bodywork), workshops | An opening in the back partition into a lit corridor of shelves of carbon spares and a spare front wing |
+| The back of the garage, larger than the front: spares, the engine room, data, a small kitchen, storage bins | Through the opening in the back partition: a corridor between the engine room's glass and the spares' shelves, into a hall along the far wall (storage bins, a team stripe); off it the engine room (a power unit on its stand: block, turbo, exhausts, the energy store; a bench and a diagnostics screen; "authorised only"), the data room (six monitors stacked two high, a desk, chairs) and the kitchen (counter, coffee machine, kettle, cups, snacks, fridge, a table and stools). Walkable, and its own station, "Back rooms" |
+| The guests' viewing area at the rear of the garage, with timing monitors and comms panels for headsets | A railed pen on the centreline under the big timing screen: its own timing monitor, a comms panel with two guest headsets, stools, a "Guests" sign. Its own station, "Guests" |
 | The engineers' workstation (some teams in the centre, some along a wall) | Along the left wall, as some teams do |
 | Everyone on the team radio | The engineers and mechanics wear headsets with a boom mic |
 
-Not built yet: the back of the garage's rooms beyond the corridor (engine room, composite shop, kitchen), the guests'
-viewing area, the fuel bowser, the car's own tyre blankets while it sits on its stands.
+Not built yet: the composite workshop and the lubricant lab, the fuel bowser, the car's own tyre blankets while it
+sits on its stands.
 
 Sources:
 - [Insider's guide: What happens in an F1 garage? (Motorsport.com)](https://www.motorsport.com/f1/news/how-does-f1-garage-work/8229824/)

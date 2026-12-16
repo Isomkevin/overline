@@ -14,6 +14,7 @@
  * lights, the fans and what plugs into a car that is out on track.
  */
 import * as THREE from "three";
+import { buildGarageBack, buildViewingArea } from "./garage-back";
 
 export interface GarageRigMats {
   dark: THREE.Material;
@@ -41,6 +42,8 @@ export interface GarageRigOptions {
   accent: string;
   /** A screen's canvas, as the garage draws its own */
   screen: (seed: number, kind: "telemetry" | "timing" | "map") => THREE.CanvasTexture;
+  /** The guests' viewing area's centre x on the back wall (under the big screen) */
+  viewingX: number;
   /** The opening in the back wall into the back of the garage (its centre x, width, height) */
   doorway: { x: number; w: number; h: number };
 }
@@ -48,6 +51,8 @@ export interface GarageRigOptions {
 export interface GarageRig {
   /** The driver's monitor, to draw on */
   readonly driverScreen: THREE.CanvasTexture | null;
+  /** The viewing area's floor (x0, x1, z0, z1), for the walking camera */
+  readonly viewing: { x0: number; x1: number; z0: number; z1: number } | null;
   update(timeS: number): void;
 }
 
@@ -145,7 +150,7 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
     bar.position.set(x, gy - 0.226, zc);
     group.add(bar);
     if (o.areaLights && !lite) {
-      const l = new THREE.RectAreaLight(0xfffaf2, 5, 0.3, len - 0.5);
+      const l = new THREE.RectAreaLight(0xfffaf2, 2.4, 0.3, len - 0.5);
       l.position.set(x, gy - 0.24, zc);
       l.lookAt(x, 0, zc);
       group.add(l);
@@ -254,31 +259,36 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
   box(0.1, dh, 0.16, mats.white, doorX - dw / 2 - 0.05, dh / 2, back + 0.08);
   box(0.1, dh, 0.16, mats.white, doorX + dw / 2 + 0.05, dh / 2, back + 0.08);
   box(dw + 0.2, 0.12, 0.16, mats.white, doorX, dh + 0.06, back + 0.08);
-  // the opening: a short corridor beyond (the garage leaves the back wall open here: `doorway`)
-  const roomD = 2.4;
-  const inside = keep(new THREE.MeshStandardMaterial({ color: 0xd9dce1, roughness: 0.7, side: THREE.BackSide }));
-  const corridor = add(new THREE.BoxGeometry(dw, dh, roomD), inside, doorX, dh / 2, back - roomD / 2 - 0.01);
-  corridor.castShadow = false;
-  // its open end: no face toward the garage (the box's +Z face taken out)
-  const g = corridor.geometry as THREE.BufferGeometry;
-  const idx = g.getIndex()!;
-  const keepIdx: number[] = [];
-  const ng = g.getAttribute("normal");
-  for (let i = 0; i < idx.count; i += 3) if (ng.getZ(idx.getX(i)) < 0.5) keepIdx.push(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2));
-  g.setIndex(keepIdx);
-  // shelves of spares inside: wings, a floor's edge, bodywork shapes in carbon
-  const carbon = keep(new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.35, metalness: 0.3 }));
-  for (let k = 0; k < 3; k++) {
-    const y = 0.45 + k * 0.62;
-    box(0.5, 0.03, roomD - 0.4, mats.steel, doorX - dw / 2 + 0.27, y, back - roomD / 2);
-    for (let j = 0; j < 3; j++) box(0.42, 0.06 + (k === 1 ? 0.18 : 0), 0.5, carbon, doorX - dw / 2 + 0.27, y + 0.06 + (k === 1 ? 0.09 : 0), back - 0.55 - j * 0.6);
+  if (!lite) {
+    // the back of the garage through the opening: a corridor, the engine room, the data room, the kitchen, the spares
+    buildGarageBack({ group, W, D, keep, mats, doorway: o.doorway, areaLights: o.areaLights, screen: o.screen, accent: o.accent });
+  } else {
+    // the opening: a short corridor beyond (the garage leaves the back wall open here: `doorway`)
+    const roomD = 2.4;
+    const inside = keep(new THREE.MeshStandardMaterial({ color: 0xd9dce1, roughness: 0.7, side: THREE.BackSide }));
+    const corridor = add(new THREE.BoxGeometry(dw, dh, roomD), inside, doorX, dh / 2, back - roomD / 2 - 0.01);
+    corridor.castShadow = false;
+    // its open end: no face toward the garage (the box's +Z face taken out)
+    const g = corridor.geometry as THREE.BufferGeometry;
+    const idx = g.getIndex()!;
+    const keepIdx: number[] = [];
+    const ng = g.getAttribute("normal");
+    for (let i = 0; i < idx.count; i += 3) if (ng.getZ(idx.getX(i)) < 0.5) keepIdx.push(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2));
+    g.setIndex(keepIdx);
+    // shelves of spares inside: wings, a floor's edge, bodywork shapes in carbon
+    const carbon = keep(new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.35, metalness: 0.3 }));
+    for (let k = 0; k < 3; k++) {
+      const y = 0.45 + k * 0.62;
+      box(0.5, 0.03, roomD - 0.4, mats.steel, doorX - dw / 2 + 0.27, y, back - roomD / 2);
+      for (let j = 0; j < 3; j++) box(0.42, 0.06 + (k === 1 ? 0.18 : 0), 0.5, carbon, doorX - dw / 2 + 0.27, y + 0.06 + (k === 1 ? 0.09 : 0), back - 0.55 - j * 0.6);
+    }
+    // a spare front wing standing on its end
+    box(0.05, 0.9, 1.4, carbon, doorX + dw / 2 - 0.15, 0.5, back - roomD + 0.9);
+    const inLight = new THREE.Mesh(keep(new THREE.PlaneGeometry(dw * 0.6, roomD * 0.7)), mats.light);
+    inLight.rotation.x = Math.PI / 2;
+    inLight.position.set(doorX, dh - 0.01, back - roomD / 2);
+    group.add(inLight);
   }
-  // a spare front wing standing on its end
-  box(0.05, 0.9, 1.4, carbon, doorX + dw / 2 - 0.15, 0.5, back - roomD + 0.9);
-  const inLight = new THREE.Mesh(keep(new THREE.PlaneGeometry(dw * 0.6, roomD * 0.7)), mats.light);
-  inLight.rotation.x = Math.PI / 2;
-  inLight.position.set(doorX, dh - 0.01, back - roomD / 2);
-  group.add(inLight);
   // ── The headset rack beside the opening: a row of headsets on hooks, each under a name ──
   const rackX = doorX + (doorX > 0 ? -(dw / 2 + 1.3) : dw / 2 + 1.3);
   const names = ["DRIVER", "RACE ENG", "PERF ENG", "CHIEF MECH", "NO.1 MECH", "FRONT", "REAR", "TYRES", "DATA", "GUEST"];
@@ -304,6 +314,9 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
     }
   }
 
+  // ── The guests' viewing area at the rear, on the centreline under the big screen ──
+  const viewing = !lite ? buildViewingArea({ group, D, x: o.viewingX, keep, mats, screen: o.screen, accent: o.accent }) : null;
+
   // ── Partner boards on the side walls' panels, above the band ──
   if (typeof document !== "undefined") {
     let p = 0;
@@ -320,6 +333,7 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
 
   return {
     driverScreen,
+    viewing,
     update(timeS) {
       for (const f of fans) f.rotation.z = timeS * 28;
     },

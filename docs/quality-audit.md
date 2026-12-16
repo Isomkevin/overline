@@ -310,5 +310,9 @@ Fifth pass, 17 December: faces up close and the garage after real ones.
 - What still keeps faces short of a film's: a game-resolution mesh (about 9,000 triangles) with no mouth shapes for
   speech (the jaw opens, the lips do not form words) and no wrinkles that move.
 
+Sixth pass, 17 December: the back of the garage (engine room, data room, kitchen, spares, a hall with storage bins)
+through the opening in the back wall, walkable and a station of its own; the guests' viewing area under the big screen,
+a station of its own; the floor's glare tamed (a little rougher, the key light softer), the gantry's bars softer.
+
 Backlog noted: commentary and the engineer are English only. Other languages need their own line library, voices and
 name pronunciation, not a translation.

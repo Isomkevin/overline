@@ -21,6 +21,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { createTeamGarage, GARAGE_D, GARAGE_W, type TeamGarage } from "./team-garage";
+import { backWalk } from "./garage-back";
 import { addHeadset, loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import { withBasePath } from "@/lib/base-path";
 import { attention, copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
@@ -88,6 +89,8 @@ export const GARAGE_STATIONS: GarageStation[] = [
   { id: "regulations", label: "Regulations", staff: "loophole", from: v3(-1.6, 1.65, -2.4), at: v3(-5.6, 1.2, -4.6) },
   { id: "tyres", label: "Tyre bay", from: v3(2.2, 1.6, -2.6), at: v3(5.8, 0.9, -6.0) },
   { id: "crew", label: "Pit crew", from: v3(-4.6, 2.3, 5.6), at: v3(0.3, 0.4, -0.8) },
+  { id: "guests", label: "Guests", from: v3(-1.8, 1.75, -6.75), at: v3(0.0, 0.7, -0.6) },
+  { id: "back", label: "Back rooms", from: v3(4.4, 1.7, -11.6), at: v3(-2.6, 1.15, -9.0) },
 ];
 
 const pose = (p: Partial<Pose>): Pose => {
@@ -485,14 +488,34 @@ export class GarageScene {
   /** Inside the room, out of the car, the cabinets, the racks and the trolley */
   private clampWalk(p: THREE.Vector3): void {
     const hw = GARAGE_W / 2 - 0.5, hd = GARAGE_D / 2 - 0.5;
-    p.x = Math.max(-hw, Math.min(hw, p.x));
-    p.z = Math.max(-hd, Math.min(hd + 6, p.z));
+    // where a walker may be: the garage, the opening in the back wall, and behind it the corridor and the hall
+    const back = -GARAGE_D / 2;
+    const dw = this.garage.doorway;
+    const areas: [number, number, number, number][] = [
+      [-hw, hw, -hd, hd + 6],
+      [dw.x - dw.w / 2 + 0.3, dw.x + dw.w / 2 - 0.3, back - 0.7, back + 0.9],
+      ...backWalk(dw.x, GARAGE_W).map(([x0, x1, z0, z1]): [number, number, number, number] => [x0, x1, back + z0, back + z1]),
+    ];
+    if (!areas.some(([x0, x1, z0, z1]) => p.x >= x0 && p.x <= x1 && p.z >= z0 && p.z <= z1)) {
+      // to the nearest place one may stand
+      let best = Infinity, bx = p.x, bz = p.z;
+      for (const [x0, x1, z0, z1] of areas) {
+        const x = Math.max(x0, Math.min(x1, p.x)), z = Math.max(z0, Math.min(z1, p.z));
+        const d = (x - p.x) ** 2 + (z - p.z) ** 2;
+        if (d < best) [best, bx, bz] = [d, x, z];
+      }
+      p.x = bx;
+      p.z = bz;
+    }
+    if (p.z < -hd) return;
     const cz = this.garage.carSpot.z;
+    const vw = this.garage.viewing;
     const boxes: [number, number, number, number][] = [
       [-1.2, 1.2, cz - 2.7, cz + 3.8],
       [-GARAGE_W / 2, -GARAGE_W / 2 + 1.15, -GARAGE_D / 2, 3.3],
       [GARAGE_W / 2 - 1.05, GARAGE_W / 2, -GARAGE_D / 2, -GARAGE_D / 2 + 3.4],
       [GARAGE_W / 2 - 2.3, GARAGE_W / 2 - 0.9, 0.75, 1.65],
+      ...(vw ? [[vw.x0, vw.x1, vw.z0, vw.z1] as [number, number, number, number]] : []),
     ];
     for (const [x0, x1, z0, z1] of boxes) {
       if (p.x > x0 - 0.3 && p.x < x1 + 0.3 && p.z > z0 - 0.3 && p.z < z1 + 0.3) {
@@ -605,7 +628,7 @@ export class GarageScene {
     for (const person of this.people) {
       if (!person.label || !person.staff) continue;
       p.copy(person.object.position).add(v3(0, 2.0, 0)).project(this.camera);
-      out.push({ id: person.staff, text: person.label.text, sub: person.label.sub, x: ((p.x + 1) / 2) * rect.width, y: ((1 - p.y) / 2) * rect.height, visible: p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1 });
+      out.push({ id: person.staff, text: person.label.text, sub: person.label.sub, x: ((p.x + 1) / 2) * rect.width, y: ((1 - p.y) / 2) * rect.height, visible: p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1 && this.camPos.z > -GARAGE_D / 2 });
     }
     return out;
   }
