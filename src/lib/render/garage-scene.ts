@@ -28,9 +28,12 @@ import { createPitCrewVisual, type PitCrewVisual } from "./pit-crew-visual";
 import type { ServicePlan } from "@/lib/sim/pit/pit-crew";
 import type { PitBox } from "@/lib/sim/pit/pit-lane";
 import { PitStopSounds } from "@/lib/audio/pit-stop-sounds";
+import type { KitColours } from "@/lib/mods/team-kit";
 
 export interface GarageData {
   colour: string;
+  /** The team kit the crew and the room wear (team-kit.ts); the colour's own when absent */
+  kit?: KitColours;
   number: string;
   teamName: string;
   /** The championship as the Paddock has it, best first */
@@ -208,19 +211,20 @@ export class GarageScene {
   }
 
   private buildGarage(): TeamGarage {
-    const g = createTeamGarage({ colour: this.data.colour, number: this.data.number, name: this.data.teamName, reflections: true });
+    const g = createTeamGarage({ colour: this.data.colour, kit: this.data.kit, number: this.data.number, name: this.data.teamName, reflections: true });
     this.scene.add(g.group);
     return g;
   }
 
   /** New data from the Paddock: the screens redrawn; a new team colour rebuilds the room and redresses the people */
   setData(data: GarageData): void {
-    const recolour = data.colour !== this.data.colour || data.number !== this.data.number || data.teamName !== this.data.teamName;
+    const kitKey = (d: GarageData) => (d.kit ? JSON.stringify(d.kit) : "");
+    const recolour = data.colour !== this.data.colour || data.number !== this.data.number || data.teamName !== this.data.teamName || kitKey(data) !== kitKey(this.data);
     this.data = data;
     if (recolour) {
       this.garage.dispose();
       this.garage = this.buildGarage();
-      for (const p of this.people) teamClothes(p.object, data.colour);
+      for (const p of this.people) teamClothes(p.object, data.kit ?? data.colour);
       if (this.car) this.placeCar(this.car);
     }
     this.drawScreens();
@@ -266,7 +270,7 @@ export class GarageScene {
         const model = await loadPersonModel(c.model);
         if (this.disposed) return;
         const { object, rig } = await makePerson(model);
-        teamClothes(object, this.data.colour, c.skin);
+        teamClothes(object, this.data.kit ?? this.data.colour, c.skin);
         object.position.copy(c.at);
         if (c.lying) object.rotation.set(-Math.PI / 2, c.yaw, 0, "YXZ");
         else object.rotation.y = c.yaw;
@@ -437,7 +441,7 @@ export class GarageScene {
     const state = r.t < 0 ? "boxing" : r.t < plan.releaseS ? "service" : r.t < plan.releaseS + 1.5 ? "release" : "racing";
     const entries =
       r.t < plan.releaseS + 1.5
-        ? [{ key: "PRACTICE", box: r.box, state: state as "service", plan: r.t >= 0 ? plan : null, elapsedS: Math.max(0, r.t), colour: this.data.colour, compound: "soft", garageSide: 1 as const }]
+        ? [{ key: "PRACTICE", box: r.box, state: state as "service", plan: r.t >= 0 ? plan : null, elapsedS: Math.max(0, r.t), colour: this.data.colour, kit: this.data.kit, compound: "soft", garageSide: 1 as const, gantry: false, hoseTopY: 5.0 }]
         : [];
     r.crew.update(entries, dt);
     this.sounds.update(r.t >= 0 ? plan : null, Math.max(0, r.t), 0.6);

@@ -12,6 +12,7 @@
  *
  * The room is 12 m wide, 15 m deep and 5.2 m high; +Z toward the open door (the pit lane), the car's nose toward it.
  */
+import { lightness, type KitColours } from "@/lib/mods/team-kit";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
@@ -23,6 +24,8 @@ export interface TeamGarageOptions {
   number: string;
   /** The team's name for its wordmark */
   name?: string;
+  /** A team kit (team-kit.ts): its walls, accent, blankets, floor and wordmark in place of the colour's own */
+  kit?: KitColours;
   /** Real area lights from the light panels (WebGL; a weak device draws them as emissive panels only) */
   areaLights?: boolean;
   /** The epoxy floor's reflection of the room, the car and the people (a second render of the scene, at half size) */
@@ -67,11 +70,11 @@ function canvasTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2
 }
 
 /** The floor: light grey epoxy, a faint mottle, the bay's lines, the team's mark, the work area's yellow lines */
-function floorTexture(team: string, number: string): THREE.CanvasTexture {
+function floorTexture(team: string, number: string, floor: "light" | "dark" = "light"): THREE.CanvasTexture {
   return canvasTexture(2048, 2560, (g) => {
     const W = 2048, H = 2560;
     const px = W / GARAGE_W;
-    g.fillStyle = "#a9adb3";
+    g.fillStyle = floor === "dark" ? "#3a3d43" : "#a9adb3";
     g.fillRect(0, 0, W, H);
     // the mottle of a poured floor
     for (let i = 0; i < 9000; i++) {
@@ -130,7 +133,8 @@ function wallTexture(team: string, number: string, name: string): THREE.CanvasTe
     // a thin bright line at the band's top
     g.fillStyle = "rgba(255,255,255,0.85)";
     g.fillRect(0, H * 0.42 - 4, W, 4);
-    g.fillStyle = "rgba(255,255,255,0.92)";
+    // the number and the name: white on a dark or bright colour, ink on a pale one (a white kit's wall)
+    g.fillStyle = lightness(team) > 0.55 ? "rgba(18,21,27,0.9)" : "rgba(255,255,255,0.92)";
     g.font = `italic 900 ${H * 0.34}px Inter, Arial, sans-serif`;
     g.textAlign = "right";
     g.textBaseline = "alphabetic";
@@ -273,12 +277,13 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   const keep = <T extends { dispose(): void }>(x: T) => (disposables.push(x), x);
   const W = o.width ?? GARAGE_W, D = o.depth ?? GARAGE_D, H = GARAGE_H;
   const lite = o.lite === true;
-  const team = o.colour;
+  const team = o.kit?.primary ?? o.colour;
+  const accent = o.kit?.accent ?? team;
   const teamC = new THREE.Color(team);
 
   const mat = {
-    floor: keep(new THREE.MeshStandardMaterial({ map: keep(floorTexture(team, o.number)), roughness: 0.28, metalness: 0.0 })),
-    wall: keep(new THREE.MeshStandardMaterial({ map: keep(wallTexture(team, o.number, o.name ?? "Overline")), roughness: 0.55 })),
+    floor: keep(new THREE.MeshStandardMaterial({ map: keep(floorTexture(accent, o.number, o.kit?.floor)), roughness: 0.28, metalness: 0.0 })),
+    wall: keep(new THREE.MeshStandardMaterial({ map: keep(wallTexture(team, o.number, o.kit?.wordmark || o.name || "Overline")), roughness: 0.55 })),
     white: keep(new THREE.MeshStandardMaterial({ color: 0xeceef1, roughness: 0.45 })),
     grey: keep(new THREE.MeshStandardMaterial({ color: 0x3a3e46, roughness: 0.6 })),
     dark: keep(new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.5 })),
@@ -410,7 +415,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   const fits = Math.max(2, Math.floor((runZ1 - runZ0 - 0.2) / 1.05));
   kinds.slice(0, fits).forEach((kind, i) => {
     const z = runZ0 + 0.6 + i * 1.05;
-    const tex = keep(screenTexture(team, 11 + i * 7, kind));
+    const tex = keep(screenTexture(accent, 11 + i * 7, kind));
     screens.push(tex);
     const frame = box(0.05, 0.56, 0.9, mat.dark, leftX + 0.02, 1.62 + (i % 2) * 0.62, z, 0.01);
     const sm = keep(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
@@ -432,7 +437,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   const sideGeo = keep(new THREE.RingGeometry(0.2, 0.355, 32));
   const rimGeo = keep(new THREE.CircleGeometry(0.2, 24));
   const bandGeo = keep(new THREE.CylinderGeometry(0.368, 0.368, 0.2, 32, 1, true));
-  const blanket = keep(new THREE.MeshStandardMaterial({ color: new THREE.Color(team).multiplyScalar(0.8), roughness: 0.92, side: THREE.DoubleSide }));
+  const blanket = keep(new THREE.MeshStandardMaterial({ color: o.kit ? new THREE.Color(o.kit.blanket) : new THREE.Color(team).multiplyScalar(0.8), roughness: 0.92, side: THREE.DoubleSide }));
   const rightX = W / 2 - 0.6;
   for (let r = 0; r < 3; r++) {
     for (let k = 0; k < 4; k++) {
@@ -460,7 +465,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   for (let k = 0; k < 5; k++) box(0.95, 0.012, 0.02, mat.dark, W / 2 - 1.6, 0.25 + k * 0.15, 1.51);
   box(1.12, 0.03, 0.62, mat.worktop, W / 2 - 1.6, 1.04, 1.2);
   // the big screen on the back wall
-  const big = keep(screenTexture(team, 99, "timing"));
+  const big = keep(screenTexture(accent, 99, "timing"));
   screens.push(big);
   box(2.9, 1.7, 0.08, mat.dark, -1.8, 3.15, -D / 2 + 0.06, 0.02);
   const bs = new THREE.Mesh(keep(new THREE.PlaneGeometry(2.76, 1.56)), keep(new THREE.MeshBasicMaterial({ map: big, toneMapped: false })));

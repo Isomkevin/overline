@@ -40,7 +40,7 @@ import { describePackage, zipSource } from "@/lib/mods/mod-store";
 const field = "w-full rounded border border-white/15 bg-black/30 px-2 py-1.5 text-sm text-white outline-none focus:border-lc-volt";
 const btn = "rounded border border-lc-volt px-3 py-1.5 text-sm text-lc-volt disabled:opacity-50";
 const card = "flex flex-col gap-2 rounded border border-white/10 p-3";
-const KINDS = ["livery", "circuit", "car", "challenge", "mixed"] as const;
+const KINDS = ["livery", "kit", "circuit", "car", "challenge", "mixed"] as const;
 
 function money(prices: Record<string, number>): string {
   return Object.entries(prices).map(([c, v]) => `${v} ${c}`).join(" · ");
@@ -381,8 +381,8 @@ function Publish() {
     if (!d.ok) return setNote(`Not a package the game can install: ${d.errors.join("; ")}`);
     setInfo(d);
     setTitle((t) => t || d.name);
-    setKind(d.cars ? "car" : d.circuits ? "circuit" : d.liveries ? "livery" : "mixed");
-    setNote(`${d.id} ${d.version}: ${d.cars} cars, ${d.circuits} circuits, ${d.liveries} liveries.`);
+    setKind(d.cars ? "car" : d.circuits ? "circuit" : d.liveries ? "livery" : d.kits ? "kit" : "mixed");
+    setNote(`${d.id} ${d.version}: ${d.cars} cars, ${d.circuits} circuits, ${d.liveries} liveries, ${d.kits} team kits.`);
   };
 
   const submit = async () => {

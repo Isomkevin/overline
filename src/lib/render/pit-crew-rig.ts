@@ -62,6 +62,26 @@ export function easePose(a: Pose, b: Pose, dt: number, rate = 9): void {
   for (const key of POSE_KEYS) a[key] += (b[key] - a[key]) * k;
 }
 
+/**
+ * `a` driven toward `b` by a spring with its own velocity `vel`: a touch underdamped (`zeta` < 1), so a move starts
+ * with weight, overshoots a little and settles, as a body does, where `easePose` only slides. `omega`: how brisk (rad/s)
+ */
+export function springPose(a: Pose, vel: Pose, b: Pose, dt: number, omega = 14, zeta = 0.72): void {
+  // sub-steps keep it stable at a long frame
+  const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
+  const h = Math.min(dt, 0.25) / steps;
+  for (let i = 0; i < steps; i++) {
+    for (const key of POSE_KEYS) {
+      const acc = omega * omega * (b[key] - a[key]) - 2 * zeta * omega * vel[key];
+      vel[key] += acc * h;
+      a[key] += vel[key] * h;
+    }
+  }
+}
+
+/** A pose of zeros: a spring's velocity at rest */
+export const stillPose = (): Pose => Object.fromEntries(POSE_KEYS.map((k) => [k, 0])) as unknown as Pose;
+
 export function copyPose(p: Pose): Pose {
   return { ...p };
 }
@@ -205,21 +225,77 @@ function ringGeometry(r: number, tube: number, sz = 0.66): THREE.BufferGeometry 
 
 /** A wheel gun: its body along +Z from the grip, the socket forward, the handle under, the air hose's stub behind */
 function gunGeometry(): THREE.BufferGeometry {
-  const body = new THREE.CylinderGeometry(0.055, 0.06, 0.24, 14);
-  body.rotateX(Math.PI / 2);
-  body.translate(0, 0.03, 0.06);
-  const nose = new THREE.CylinderGeometry(0.038, 0.045, 0.1, 12);
-  nose.rotateX(Math.PI / 2);
-  nose.translate(0, 0.03, 0.23);
-  const socket = new THREE.CylinderGeometry(0.03, 0.03, 0.06, 6);
-  socket.rotateX(Math.PI / 2);
-  socket.translate(0, 0.03, 0.3);
-  const handle = new RoundedBoxGeometry(0.04, 0.13, 0.05, 2, 0.015);
-  handle.translate(0, -0.04, 0.0);
-  const hose = new THREE.CylinderGeometry(0.018, 0.018, 0.22, 8);
-  hose.rotateX(Math.PI / 2 - 0.5);
-  hose.translate(0, -0.03, -0.12);
-  return mergeGeometries([body, nose, socket, handle, hose].map((g) => g.toNonIndexed()))!;
+  // A pit wheel gun as the top teams' look: a fat motor body along the axle, a collar and a short nose to the socket,
+  // a raked pistol grip with its trigger guard, a D-handle on top for the second hand, the hose port at the back
+  const parts: THREE.BufferGeometry[] = [];
+  const cyl = (r0: number, r1: number, len: number, z: number, seg = 16) => {
+    const g = new THREE.CylinderGeometry(r0, r1, len, seg);
+    g.rotateX(Math.PI / 2);
+    g.translate(0, 0.03, z);
+    parts.push(g);
+  };
+  cyl(0.058, 0.064, 0.2, 0.05);
+  cyl(0.07, 0.07, 0.03, 0.16); // the collar
+  cyl(0.044, 0.05, 0.08, 0.215);
+  cyl(0.033, 0.033, 0.06, 0.285, 6); // the socket's hex
+  cyl(0.05, 0.058, 0.05, -0.07); // the motor's back
+  cyl(0.022, 0.022, 0.07, -0.125, 10); // the hose port
+  const grip = new RoundedBoxGeometry(0.042, 0.15, 0.055, 2, 0.016);
+  grip.rotateX(-0.28);
+  grip.translate(0, -0.075, 0.0);
+  parts.push(grip);
+  const guard = new THREE.TorusGeometry(0.034, 0.007, 6, 12, Math.PI);
+  guard.rotateY(Math.PI / 2);
+  guard.rotateX(Math.PI);
+  guard.translate(0, -0.03, 0.045);
+  parts.push(guard);
+  const dHandle = new THREE.TorusGeometry(0.055, 0.011, 6, 14, Math.PI);
+  dHandle.rotateY(Math.PI / 2);
+  dHandle.translate(0, 0.085, 0.07);
+  parts.push(dHandle);
+  return mergeGeometries(parts.map((g) => g.toNonIndexed()))!;
+}
+
+/** A hose's length, 1 m along +Y from its start: stretched to each piece of a hose's curve */
+function hoseGeometry(): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(0.017, 0.017, 1, 7, 1, true);
+  g.translate(0, 0.5, 0);
+  return g;
+}
+
+/** Above each hub, where a gun's hose comes down from the gantry (box frame: x across, the garages on +x; z along) */
+export const GANTRY_Y = 3.35;
+export const GANTRY_ARMS_Z = [1.86, -1.54];
+
+/**
+ * The air gantry over the box: an arm over each axle from the garage front out past the car, a tie between them at the
+ * garage end, the hose reels hanging over the hubs and a light bar along the tie. Origin at the box, garages on +x
+ */
+function gantryGeometry(mirror: boolean): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const sx = mirror ? -1 : 1;
+  const beam = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const g = new RoundedBoxGeometry(w, h, d, 1, 0.01);
+    g.translate(sx * x, y, z);
+    parts.push(g);
+  };
+  const x0 = -1.15, x1 = 7.0; // out past the car to the garage front (procedural-venue's GARAGE_BAY.frontM)
+  for (const z of GANTRY_ARMS_Z) {
+    beam(x1 - x0, 0.14, 0.12, (x0 + x1) / 2, GANTRY_Y + 0.12, z);
+    // the reels over each hub
+    for (const hx of [0.74, -0.74]) {
+      const reel = new THREE.CylinderGeometry(0.09, 0.09, 0.07, 14);
+      reel.rotateZ(Math.PI / 2);
+      reel.translate(sx * hx, GANTRY_Y + 0.02, z);
+      parts.push(reel);
+      const hanger = new THREE.CylinderGeometry(0.012, 0.012, 0.12, 6);
+      hanger.translate(sx * hx, GANTRY_Y + 0.08, z);
+      parts.push(hanger);
+    }
+  }
+  beam(0.14, 0.14, GANTRY_ARMS_Z[0] - GANTRY_ARMS_Z[1] + 0.12, x1 - 0.07, GANTRY_Y + 0.12, (GANTRY_ARMS_Z[0] + GANTRY_ARMS_Z[1]) / 2);
+  beam(0.1, 0.1, GANTRY_ARMS_Z[0] - GANTRY_ARMS_Z[1], 1.3, GANTRY_Y + 0.12, (GANTRY_ARMS_Z[0] + GANTRY_ARMS_Z[1]) / 2);
+  return mergeGeometries(parts.map((g) => g.toNonIndexed()))!;
 }
 
 /** A tyre on its rim, its axle along X, centred: 13-inch-class proportions of a modern open-wheeler (18" rim, 720 mm) */
@@ -362,7 +438,10 @@ export type Part =
   | "jack"
   | "stand"
   | "lamp"
-  | "wing";
+  | "wing"
+  | "hose"
+  | "gantry"
+  | "gantryMirror";
 
 interface PartDef {
   geo: () => THREE.BufferGeometry;
@@ -396,6 +475,9 @@ const PARTS: Record<Part, PartDef> = {
   stand: { geo: lightStandGeometry, mat: "dark", per: 1 },
   lamp: { geo: lampGeometry, mat: "lamp", per: 1, colour: true },
   wing: { geo: wingGeometry, mat: "carbon", per: 1 },
+  hose: { geo: hoseGeometry, mat: "rubber", per: 1 },
+  gantry: { geo: () => gantryGeometry(false), mat: "dark", per: 1 },
+  gantryMirror: { geo: () => gantryGeometry(true), mat: "dark", per: 1 },
 };
 
 export interface CrewMeshes {
@@ -441,8 +523,9 @@ export function createCrewMeshes(maxFigures: number, maxKit: number): CrewMeshes
     }
     if (!geo.getAttribute("color")) geo.computeVertexNormals();
     geos.push(geo);
-    const figurePart = !["gun", "tyre", "rim", "band", "jack", "stand", "lamp", "wing"].includes(name);
-    const cap = figurePart ? maxFigures * def.per : maxKit * (name === "tyre" || name === "rim" || name === "band" ? 4 : name === "gun" ? 1 : 1);
+    const figurePart = !["gun", "tyre", "rim", "band", "jack", "stand", "lamp", "wing", "hose", "gantry", "gantryMirror"].includes(name);
+    // per crew: up to eight wheels, four guns, four hoses of five pieces
+    const cap = figurePart ? maxFigures * def.per : maxKit * (name === "tyre" || name === "rim" || name === "band" ? 4 : name === "gun" ? 2 : name === "hose" ? 10 : 1);
     const m = new THREE.InstancedMesh(geo, mats[def.mat] as THREE.Material, Math.max(1, cap));
     m.name = `PitCrew_${name}`;
     m.count = 0;

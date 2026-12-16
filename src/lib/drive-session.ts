@@ -359,6 +359,7 @@ import { PitStopSounds } from "@/lib/audio/pit-stop-sounds";
 import { PitCameraDirector } from "@/lib/render/pit-camera";
 import { PaddockRaceLink } from "@/lib/paddock/paddock-race-link";
 import { createRaceGarage, type RaceGarage } from "@/lib/render/race-garage";
+import { chosenKit, onKitsChange } from "@/lib/mods/team-kit";
 import { GARAGE_BAY, hideGarageBay, showGarageBay } from "@/lib/render/procedural-venue";
 import { createPitGuideVisual } from "@/lib/render/pit-guide-visual";
 import { pitGuideWanted } from "@/lib/sim/pit/pit-guide";
@@ -2652,6 +2653,9 @@ export class DriveSession {
       return /^#[0-9a-f]{6}$/i.test(c) ? c : "#ccff00";
     };
     if (pitCrews) scene.add(pitCrews.group);
+    /** The team kit the player's crew wears (team-kit.ts), read again when the kits change */
+    let playerKit = chosenKit(playerTeamColour());
+    const offKits = onKitsChange(() => (playerKit = chosenKit(playerTeamColour())));
     const pitCrewEntries: PitCrewEntry[] = [];
     /** The way into the player's box once the stop is called (pit-guide.ts), on its own setting; built on the first call */
     const pitGuide = createPitGuideVisual(track);
@@ -8263,7 +8267,7 @@ export class DriveSession {
               raceGarageBay = b.index;
               const team = (raceOverride as RaceOverride | null)?.paddock?.team;
               raceGarage = createRaceGarage(
-                { name: team?.name ?? "Overline", colour: playerTeamColour(), number: team?.number ?? "01" },
+                { name: team?.name ?? "Overline", colour: playerTeamColour(), number: team?.number ?? "01", kit: chosenKit(playerTeamColour()) },
                 b,
                 side,
                 { frontM: GARAGE_BAY.frontM, depthM: GARAGE_BAY.depthM, widthM }
@@ -8301,6 +8305,7 @@ export class DriveSession {
               plan: svc?.plan ?? null,
               elapsedS: svc?.elapsedS ?? 0,
               colour: playerTeamColour(),
+              kit: playerKit,
               compound: t.pit.strategy.nextCompound,
               garageSide: garageOf(pitStop.box),
             });
@@ -10574,6 +10579,7 @@ export class DriveSession {
       pitBoxVisual?.dispose();
       raceGarage?.dispose();
       pitCrews?.dispose();
+      offKits();
       pitGuide.dispose();
       floorSparks.dispose();
       ultraParticles?.dispose();

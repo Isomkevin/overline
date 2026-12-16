@@ -10,12 +10,15 @@ import * as THREE from "three";
 import type { PitBox } from "@/lib/sim/pit/pit-lane";
 import { createTeamGarage, type TeamGarage } from "./team-garage";
 import { loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
+import type { KitColours } from "@/lib/mods/team-kit";
 import { copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
 
 export interface RaceGarageTeam {
   name: string;
   colour: string;
   number: string;
+  /** The team kit (team-kit.ts) */
+  kit?: KitColours;
 }
 
 export interface RaceGarageRow {
@@ -48,6 +51,7 @@ export function createRaceGarage(team: RaceGarageTeam, box: PitBox, garageSide: 
   group.name = "race-team-garage";
   const garage: TeamGarage = createTeamGarage({
     colour: team.colour,
+    kit: team.kit,
     number: team.number,
     name: team.name,
     width: bay.widthM - 0.2,
@@ -79,7 +83,7 @@ export function createRaceGarage(team: RaceGarageTeam, box: PitBox, garageSide: 
         const model = await loadPersonModel(c0.model);
         if (disposed) return;
         const { object, rig } = await makePerson(model);
-        teamClothes(object, team.colour, c0.skin);
+        teamClothes(object, team.kit ?? team.colour, c0.skin);
         object.position.copy(c0.spot.p);
         object.rotation.y = c0.spot.yaw;
         object.traverse((o) => ((o as THREE.Mesh).castShadow = false));

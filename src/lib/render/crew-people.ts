@@ -11,8 +11,8 @@ import * as THREE from "three";
 import type { Pose } from "./pit-crew-rig";
 import { withBasePath } from "@/lib/base-path";
 
-const DARK = new THREE.Color(0x15171c);
-const WHITE = new THREE.Color(0xf1f2f4);
+const DARK_HEX = "#15171c";
+const WHITE_HEX = "#f1f2f4";
 const SKIN = [new THREE.Color(0x6b4430), new THREE.Color(0x8d5a3b), new THREE.Color(0xc68e6b), new THREE.Color(0xe0b49a)];
 
 const kitCache = new Map<string, THREE.Texture>();
@@ -48,8 +48,8 @@ function fabricNormal(): THREE.Texture | null {
 }
 
 /** The team's kit from a model's masks: the team's colour, dark trim, white, and skin `skinTone` (0..3) where none */
-function kitTexture(mask: THREE.Texture, colour: string, skinTone: number): THREE.Texture {
-  const key = `${mask.uuid}|${colour}|${skinTone}`;
+function kitTexture(mask: THREE.Texture, kit: SuitColours, skinTone: number): THREE.Texture {
+  const key = `${mask.uuid}|${kit.primary}|${kit.secondary}|${kit.tertiary}|${skinTone}`;
   const hit = kitCache.get(key);
   if (hit) return hit;
   const src = mask.image as CanvasImageSource & { width: number; height: number };
@@ -59,13 +59,15 @@ function kitTexture(mask: THREE.Texture, colour: string, skinTone: number): THRE
   const ctx = c.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(src, 0, 0);
   const img = ctx.getImageData(0, 0, c.width, c.height);
-  const team = new THREE.Color(colour);
+  const team = new THREE.Color(kit.primary);
+  const panel = new THREE.Color(kit.secondary);
+  const stripe = new THREE.Color(kit.tertiary);
   const skin = SKIN[Math.max(0, Math.min(3, skinTone))];
   // sRGB bytes: the colours mixed in linear light, written back as sRGB
   const lin = (col: THREE.Color) => [col.r, col.g, col.b];
   const T = lin(team.clone().convertSRGBToLinear());
-  const D = lin(DARK.clone().convertSRGBToLinear());
-  const Wt = lin(WHITE.clone().convertSRGBToLinear());
+  const D = lin(panel.convertSRGBToLinear());
+  const Wt = lin(stripe.convertSRGBToLinear());
   const S = lin(skin.clone().convertSRGBToLinear());
   const d = img.data;
   for (let i = 0; i < d.length; i += 4) {
@@ -90,8 +92,20 @@ function kitTexture(mask: THREE.Texture, colour: string, skinTone: number): THRE
   return tex;
 }
 
-/** Dresses a person model (or a clone) in a team's colours */
-export function teamClothes(person: THREE.Object3D, colour: string, skinTone = 1): void {
+/** A suit's colours: its main colour (the mask's red), the panels (green), the stripes and trim (blue), the helmet */
+export interface SuitColours {
+  primary: string;
+  secondary: string;
+  tertiary: string;
+  helmet: string;
+}
+
+/** A team colour's suit: the colour, dark panels, white trim (as a crew was always dressed) */
+export const suitOf = (colour: string): SuitColours => ({ primary: colour, secondary: DARK_HEX, tertiary: WHITE_HEX, helmet: colour });
+
+/** Dresses a person model (or a clone) in a team's colours, or a team kit's */
+export function teamClothes(person: THREE.Object3D, colourOrKit: string | SuitColours, skinTone = 1): void {
+  const kit = typeof colourOrKit === "string" ? suitOf(colourOrKit) : colourOrKit;
   person.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
@@ -99,7 +113,7 @@ export function teamClothes(person: THREE.Object3D, colour: string, skinTone = 1
     if (!mat?.isMeshStandardMaterial) return;
     if (mat.name.endsWith("-clothes") && mat.map) {
       const own = mat.clone();
-      own.map = kitTexture(mat.userData.mask ?? mat.map, colour, skinTone);
+      own.map = kitTexture(mat.userData.mask ?? mat.map, kit, skinTone);
       own.userData.mask = mat.userData.mask ?? mat.map;
       own.normalMap = fabricNormal();
       own.normalScale = new THREE.Vector2(0.35, 0.35);
@@ -108,7 +122,7 @@ export function teamClothes(person: THREE.Object3D, colour: string, skinTone = 1
       m.material = own;
     } else if (mat.name === "helmet") {
       const own = mat.clone();
-      own.color.set(colour);
+      own.color.set(kit.helmet);
       own.roughness = 0.16;
       own.metalness = 0.15;
       m.material = own;
@@ -213,6 +227,21 @@ export class PersonRig {
   }
 
   private readonly fingerRest = new Map<string, THREE.Quaternion>();
+
+  /** Where a hand holds things (world): a little past the wrist, along the forearm. After `apply` */
+  hand(side: "L" | "R", out: THREE.Vector3): THREE.Vector3 {
+    const w = this.bone(`wrist.${side}`);
+    const e = this.bone(`lowerarm01.${side}`);
+    if (!w) return out.set(0, -100, 0);
+    w.getWorldPosition(out);
+    if (e) {
+      e.getWorldPosition(_v2);
+      _v.copy(out).sub(_v2);
+      const len = _v.length();
+      if (len > 1e-4) out.addScaledVector(_v, 0.085 / len);
+    }
+    return out;
+  }
 
   apply(p: Pose, grip = 0.25): void {
     if (this.fingerRest.size === 0) for (const [n, b] of this.bones) if (n.startsWith("finger")) this.fingerRest.set(n, b.quaternion.clone());

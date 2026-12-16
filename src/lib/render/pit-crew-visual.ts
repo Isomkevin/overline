@@ -20,8 +20,8 @@ import * as THREE from "three";
 import type { PitBox } from "@/lib/sim/pit/pit-lane";
 import type { ServicePlan } from "@/lib/sim/pit/pit-crew";
 import type { PitState } from "@/lib/sim/pit/pit-machine";
-import { loadCrewModels, makePerson, teamClothes, type PersonRig } from "./crew-people";
-import { addTyre, compoundColour, copyPose, createCrewMeshes, easePose, groundedHipH, mixPose, poseFigure, STAND, type FigureLook, type Hands, type Pose } from "./pit-crew-rig";
+import { loadCrewModels, makePerson, teamClothes, type PersonRig, type SuitColours } from "./crew-people";
+import { addTyre, compoundColour, copyPose, createCrewMeshes, groundedHipH, mixPose, poseFigure, springPose, STAND, stillPose, GANTRY_ARMS_Z, GANTRY_Y, type FigureLook, type Hands, type Pose } from "./pit-crew-rig";
 
 export interface PitCrewEntry {
   /** The car's key (its code): a crew keeps its people for the car's whole stop */
@@ -33,10 +33,18 @@ export interface PitCrewEntry {
   elapsedS: number;
   /** The team's colour (#rrggbb) */
   colour: string;
+  /** The team kit the crew wears (team-kit.ts); the colour's own kit when absent */
+  kit?: SuitColours;
   /** The tyres the stop fits */
   compound?: string;
   /** The side of the box the garages are on (+1: the box's +X), where the release light stands */
   garageSide?: 1 | -1;
+  /**
+   * The air gantry over the box, out to the garage front 7 m away (a pit lane's); off inside a room (the Paddock's
+   * garage), where the hoses come down from the ceiling at `hoseTopY` instead
+   */
+  gantry?: boolean;
+  hoseTopY?: number;
 }
 
 export interface PitCrewVisual {
@@ -98,6 +106,14 @@ interface Person {
   face: number;
   stride: number;
   placed: boolean;
+  /** The pose's spring velocity (springPose) */
+  vel: Pose;
+  /** Its own: a phase for breathing and shifting weight, a tempo, a stance a little unlike its neighbours' */
+  seed: { phase: number; tempo: number; lean: number; knee: number; arm: number; nod: number };
+  /** Its own clock (s) */
+  life: number;
+  /** Its right hand (world) as drawn this frame: where a gun it holds goes */
+  hand: THREE.Vector3;
 }
 
 interface Crew {
@@ -127,8 +143,31 @@ const angleLerp = (a: number, b: number, t: number) => {
 
 function newCrew(): Crew {
   const people: Person[] = [];
-  const add = (job: Job, corner = 0, side: 1 | -1 = 1) =>
-    people.push({ job, corner, side, pose: copyPose(POSES.stand), want: POSES.stand, x: 0, z: 0, face: 0, stride: 0, placed: false });
+  // each person's own small differences, steady from its place in the crew
+  const rand = (i: number, salt: number) => {
+    const v = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const add = (job: Job, corner = 0, side: 1 | -1 = 1) => {
+    const i = people.length;
+    const r = (salt: number) => rand(i + 1, salt) * 2 - 1;
+    people.push({
+      job,
+      corner,
+      side,
+      pose: copyPose(POSES.stand),
+      want: POSES.stand,
+      x: 0,
+      z: 0,
+      face: 0,
+      stride: 0,
+      placed: false,
+      vel: stillPose(),
+      seed: { phase: rand(i + 1, 1) * Math.PI * 2, tempo: 0.85 + rand(i + 1, 2) * 0.35, lean: r(3) * 0.06, knee: r(4) * 0.12, arm: r(5) * 0.08, nod: r(6) * 0.06 },
+      life: rand(i + 1, 7) * 10,
+      hand: new THREE.Vector3(),
+    });
+  };
   for (let c = 0; c < 4; c++) {
     const side = (HUB_X[c] > 0 ? 1 : -1) as 1 | -1;
     add("gunner", c, side);
@@ -316,6 +355,7 @@ export function createPitCrewVisual(): PitCrewVisual {
       }
     }
     // Walk to its place: a stride while it moves, eased in
+    const snap = !p.placed;
     if (!p.placed) {
       p.x = x;
       p.z = z;
@@ -354,8 +394,108 @@ export function createPitCrewVisual(): PitCrewVisual {
       }
       target.hipH = groundedHipH(target) - Math.abs(s) * 0.02;
     }
-    easePose(p.pose, target, dt, 11);
+    alive(crew, p, pose, t, speed, dt);
+    if (snap) {
+      Object.assign(p.pose, target);
+      Object.assign(p.vel, stillPose());
+    } else springPose(p.pose, p.vel, target, dt, pose === POSES.gunKneel || pose === POSES.jackDown ? 17 : 13, 0.7);
     p.want = pose;
+  };
+
+  /**
+   * What keeps a crew from standing like statues: each breathes and shifts its weight on its own clock, stands a little
+   * unlike the next, watches the car come in and go, and works: the gun's rattle in the arms, a jolt as a nut lets go,
+   * the jack man's heave. Added to `target` (this frame's pose) before the spring takes it there
+   */
+  const alive = (crew: Crew, p: Person, pose: Pose, t: number, speed: number, dt: number) => {
+    const en = crew.entry!;
+    const plan = en.plan;
+    const sd = p.seed;
+    p.life += dt * sd.tempo;
+    const L = p.life + sd.phase;
+    const idle = pose === POSES.stand || pose === POSES.ready || pose === POSES.release;
+    const standing = speed < 0.25;
+    // breathing (about 15 a minute) and a slow shift of weight from foot to foot
+    const breath = Math.sin(L * 1.6);
+    target.lean += breath * 0.012 + sd.lean * (idle ? 1 : 0.4);
+    target.nod += sd.nod + breath * 0.008;
+    if (idle && standing) {
+      const sway = Math.sin(L * 0.45);
+      target.lHip += sway * 0.05;
+      target.rHip -= sway * 0.05;
+      target.lKnee += Math.max(0, sway) * 0.09 + (pose === POSES.ready ? sd.knee : 0);
+      target.rKnee += Math.max(0, -sway) * 0.09 + (pose === POSES.ready ? sd.knee : 0);
+      target.lOut += sd.arm;
+      target.rOut += sd.arm * 0.8;
+      target.lArm += Math.sin(L * 0.7) * 0.03;
+      target.rArm += Math.sin(L * 0.7 + 1.3) * 0.03;
+      target.hipH = groundedHipH(target);
+    }
+    // where it looks: the car coming down the lane, then the car going, and the release man checks the lane behind
+    let look: [number, number] | null = null;
+    const coming = !plan && (en.state === "lane" || en.state === "boxing" || en.state === "entry");
+    const released = plan ? t >= plan.releaseS : false;
+    if (coming) look = [0, -14];
+    else if (released || en.state === "exit") look = [0, 16];
+    else if (p.job === "release" && plan && t > plan.releaseS - 1.6 && t < plan.releaseS) look = [0, -12];
+    if (look && idle) {
+      const want = Math.atan2(look[0] - p.x, look[1] - p.z);
+      let d = ((want - p.face + Math.PI) % (2 * Math.PI)) - Math.PI;
+      if (d < -Math.PI) d += 2 * Math.PI;
+      target.twist += Math.max(-0.75, Math.min(0.75, d * 0.55));
+      target.nod -= 0.08;
+    }
+    if (!plan) return;
+    // the wheel gun at work: a fast rattle in the arms and shoulders while the nut spins, a jolt as it lets go or bites
+    if (p.job === "gunner") {
+      const c = plan.corners[p.corner];
+      if (c) {
+        const spinning = (t >= c.gunOffS - 0.12 && t < c.gunOffS + 0.05) || (t >= c.wheelOnS && t < c.doneS);
+        if (spinning) {
+          const r = Math.sin(t * 190 + sd.phase) * 0.028 + Math.sin(t * 117) * 0.018;
+          target.rArm += r;
+          target.lArm += r * 0.8;
+          target.rElbow -= r * 0.6;
+          target.lean += Math.abs(r) * 0.4;
+        }
+        const jolt = (at: number) => {
+          const u = (t - at) / 0.16;
+          return u > 0 && u < 1 ? Math.sin(u * Math.PI) * (1 - u) : 0;
+        };
+        const j = jolt(c.gunOffS + 0.05) + jolt(c.doneS);
+        target.lean -= j * 0.12;
+        target.rElbow += j * 0.18;
+      }
+    }
+    // the jack man heaves the bar down and leans into it; the stabilisers brace as the car goes up
+    if (p.job === "frontJack" || p.job === "rearJack") {
+      const u = (t - (plan.jackUpS - 0.15)) / 0.35;
+      if (u > 0 && u < 1) {
+        const h = Math.sin(u * Math.PI);
+        target.lean += h * 0.22;
+        target.lKnee += h * 0.25;
+        target.lArm -= h * 0.25;
+        target.rArm -= h * 0.25;
+      }
+      const d = (t - plan.jackDownS) / 0.3;
+      if (d > 0 && d < 1) target.lean -= Math.sin(d * Math.PI) * 0.15;
+    }
+    if (p.job === "stabiliser") {
+      const u = (t - plan.jackUpS) / 0.3;
+      if (u > 0 && u < 1) target.lean += Math.sin(u * Math.PI) * 0.1;
+    }
+    // the tyre men take the weight: a dip as the wheel comes off the hub or goes on
+    if (p.job === "off" || p.job === "on") {
+      const c = plan.corners[p.corner];
+      const at = c ? (p.job === "off" ? c.wheelOffS : c.wheelOnS) : -1;
+      const u = (t - at) / 0.3;
+      if (u > 0 && u < 1) {
+        const h = Math.sin(u * Math.PI);
+        target.lKnee += h * 0.2;
+        target.rKnee += h * 0.2;
+        target.hipH = groundedHipH(target);
+      }
+    }
   };
 
   /** The crew's kit at `t`: guns, tyres, jacks, the release light */
@@ -397,13 +537,28 @@ export function createPitCrewVisual(): PitCrewVisual {
       const hx = HUB_X[p.corner];
       const hz = HUB_Z[p.corner];
       const side = hx > 0 ? 1 : -1;
+      let hoseFrom: THREE.Vector3;
       if (on) {
         // the socket on the nut, the gun along the axle, its body out from the wheel
         meshes.add("gun", kit(box, hx + side * 0.47, HUB_Y + 0.02, hz, side > 0 ? -Math.PI / 2 : Math.PI / 2));
+        hoseFrom = toWorld(box, hx + side * 0.63, hz, HUB_Y + 0.05, hoseA);
       } else {
-        meshes.add("gun", kit(box, p.x - side * 0.22, 0.75, p.z + 0.05, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0.5));
+        // in the gunner's hand: its grip in the fist, the nose down and forward
+        toLocal(box, p.hand, loc);
+        const held = loc.y > -50 && Math.hypot(loc.x - p.x, loc.z - p.z) < 1.2;
+        const gx = held ? loc.x : p.x - side * 0.22;
+        const gy = held ? loc.y + 0.06 : 0.75;
+        const gz = held ? loc.z : p.z + 0.05;
+        meshes.add("gun", kit(box, gx, gy, gz, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0.55));
+        hoseFrom = toWorld(box, gx + side * 0.1, gz, gy - 0.02, hoseA);
       }
+      // its hose, down from the reel over the hub in a sagging curve
+      const armZ = p.corner < 2 ? GANTRY_ARMS_Z[0] : GANTRY_ARMS_Z[1];
+      toWorld(box, hx, armZ, en.gantry === false ? (en.hoseTopY ?? 4.8) : GANTRY_Y, hoseB);
+      hose(hoseFrom, hoseB);
     }
+    // the gantry the hoses hang from, over the box from the garage front
+    if (en.gantry !== false) meshes.add(en.garageSide === -1 ? "gantryMirror" : "gantry", kit(box, 0, 0, 0, 0));
     // The jacks: under the nose and the crash structure; the lever down while the car is up
     const jacked = plan ? t >= plan.jackUpS && t < plan.jackDownS : false;
     const lift = jacked ? 0.32 : 0;
@@ -420,6 +575,39 @@ export function createPitCrewVisual(): PitCrewVisual {
     const g = en.garageSide ?? 1;
     meshes.add("stand", kit(box, g * 2.25, 0, 3.55, g > 0 ? -Math.PI / 2 : Math.PI / 2));
     meshes.add("lamp", kit(box, g * 2.25, 0, 3.55, g > 0 ? -Math.PI / 2 : Math.PI / 2), released ? GREEN : RED);
+  };
+  /** A hose from `a` to `b` (world), hanging: five straight pieces along a curve that sags between them */
+  const hoseA = new THREE.Vector3();
+  const hoseB = new THREE.Vector3();
+  const h0 = new THREE.Vector3();
+  const h1 = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  const UP = new THREE.Vector3(0, 1, 0);
+  const sc = new THREE.Vector3();
+  const loc = new THREE.Vector3();
+  const hose = (a: THREE.Vector3, b: THREE.Vector3) => {
+    const span = a.distanceTo(b);
+    const sag = Math.min(0.6, span * 0.18);
+    const at = (u: number, out: THREE.Vector3) => out.lerpVectors(a, b, u).setY(a.y + (b.y - a.y) * u * u - sag * Math.sin(u * Math.PI) * (1 - u * 0.5));
+    at(0, h0);
+    for (let i = 1; i <= 5; i++) {
+      at(i / 5, h1);
+      dir.subVectors(h1, h0);
+      const len = dir.length();
+      if (len > 1e-4) {
+        q.setFromUnitVectors(UP, dir.multiplyScalar(1 / len));
+        meshes.add("hose", m4.compose(h0, q, sc.set(1, len, 1)));
+      }
+      h0.copy(h1);
+    }
+  };
+  /** World to the box's frame (x across, y up from the box, z along the nose) */
+  const toLocal = (box: PitBox, w: THREE.Vector3, out: THREE.Vector3) => {
+    const c = Math.cos(box.yawRad);
+    const s = Math.sin(box.yawRad);
+    const dx = w.x - box.x;
+    const dz = w.z - box.z;
+    return out.set(dx * c - dz * s, w.y - box.y, dx * s + dz * c);
   };
   const addTyreAt = (box: PitBox, x: number, y: number, z: number, flat: number, band: THREE.Color) => {
     addTyre(meshes, kit(box, x, y, z, 0, 0, flat), band);
@@ -461,10 +649,16 @@ export function createPitCrewVisual(): PitCrewVisual {
         free.lastElapsed = en.elapsedS;
         free.goneS = 0;
         for (const p of free.people) p.placed = false;
-        free.look.suit.set(en.colour);
-        // the trim a darker shade of the suit, the helmet the suit's colour lifted toward white
-        free.look.trim.copy(free.look.suit).multiplyScalar(0.35);
-        free.look.helmet.copy(free.look.suit).multiplyScalar(0.85);
+        if (en.kit) {
+          free.look.suit.set(en.kit.primary);
+          free.look.trim.set(en.kit.secondary);
+          free.look.helmet.set(en.kit.helmet);
+        } else {
+          free.look.suit.set(en.colour);
+          // the trim a darker shade of the suit, the helmet the suit's colour lifted toward white
+          free.look.trim.copy(free.look.suit).multiplyScalar(0.35);
+          free.look.helmet.copy(free.look.suit).multiplyScalar(0.85);
+        }
       }
       meshes.begin();
       for (const c of crews) if (c.bodies && (!c.key || !c.entry)) for (const b of c.bodies) b.object.visible = false;
@@ -474,9 +668,10 @@ export function createPitCrewVisual(): PitCrewVisual {
         const t = c.entry.plan ? c.clockS : -1;
         makeBodies(c);
         const bodies = c.bodies;
-        if (bodies && c.dressed !== c.entry.colour) {
-          for (const b of bodies) teamClothes(b.object, c.entry.colour);
-          c.dressed = c.entry.colour;
+        const dress = c.entry.kit ? `${c.entry.kit.primary}${c.entry.kit.secondary}${c.entry.kit.tertiary}${c.entry.kit.helmet}` : c.entry.colour;
+        if (bodies && c.dressed !== dress) {
+          for (const b of bodies) teamClothes(b.object, c.entry.kit ?? c.entry.colour);
+          c.dressed = dress;
         }
         c.people.forEach((p, i) => {
           place(c, p, t, dt);
@@ -487,7 +682,11 @@ export function createPitCrewVisual(): PitCrewVisual {
             body.object.position.copy(pos);
             body.object.rotation.set(0, c.entry!.box.yawRad + p.face, 0);
             body.rig.apply(p.pose, gripOf(p.want));
-          } else poseFigure(meshes, pos, c.entry!.box.yawRad + p.face, p.pose, c.look, hands);
+            if (p.job === "gunner") body.rig.hand("R", p.hand);
+          } else {
+            poseFigure(meshes, pos, c.entry!.box.yawRad + p.face, p.pose, c.look, hands);
+            p.hand.copy(hands.right);
+          }
         });
         drawKit(c, t);
       }

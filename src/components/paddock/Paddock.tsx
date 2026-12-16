@@ -11,6 +11,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button, Card, Disclosure, Meter, Sheet, TextField, ToastRegion, Well, cx, useToasts } from "@/components/ui";
 import { Icon } from "@/components/ui/icons";
+import { chosenKit, onKitsChange } from "@/lib/mods/team-kit";
+import { TeamKitCard } from "./TeamKitCard";
 import { Renderer, type ActionEvent } from "@openuidev/react-lang";
 import { loadPlayerSettings } from "@/lib/settings/player-settings";
 import { localAiOn } from "@/lib/ai/engineer-radio";
@@ -299,11 +301,14 @@ export function Paddock() {
     }
   };
 
+  const [kitTick, setKitTick] = useState(0);
+  useEffect(() => onKitsChange(() => setKitTick((n) => n + 1)), []);
   const garageData = useMemo<GarageData | null>(() => {
     if (!ctx || !save || !world) return null;
     const me = world.teams.find((t) => t.player);
     return {
       colour: me?.colour ?? "#ccff00",
+      kit: chosenKit(me?.colour ?? "#ccff00"),
       number: "01",
       teamName: ctx.team,
       standings: [...world.teams]
@@ -322,7 +327,8 @@ export function Paddock() {
           }
         : undefined,
     };
-  }, [ctx, save, world, stops]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- kitTick: a kit chosen or changed
+  }, [ctx, save, world, stops, kitTick]);
 
   if (!ctx || !save)
     return (
@@ -382,6 +388,8 @@ export function Paddock() {
               />
             );
           })()}
+
+        {world && <TeamKitCard teamColour={world.teams.find((t) => t.player)?.colour ?? "#ccff00"} teamName={ctx.team} />}
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat label="Championship" value={`P${ctx.championship.position}`} sub={`${ctx.championship.points} pts · top ${ctx.championship.promotionTop} promoted`} />

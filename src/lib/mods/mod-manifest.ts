@@ -134,6 +134,20 @@ export interface ModCar {
   credit?: ModCredit;
 }
 
+/** A team kit (team-kit.ts): the crew's suits and helmets and the garage's colours. Colours are #rrggbb */
+export interface ModTeamKit {
+  id: string;
+  name: string;
+  primary: string;
+  secondary: string;
+  tertiary: string;
+  helmet: string;
+  accent: string;
+  blanket: string;
+  floor: "light" | "dark";
+  wordmark?: string;
+}
+
 export interface ModManifest {
   format: typeof MOD_FORMAT_VERSION;
   id: string;
@@ -144,6 +158,7 @@ export interface ModManifest {
   tracks?: ModTrack[];
   cars?: ModCar[];
   skins?: ModCarSkin[];
+  kits?: ModTeamKit[];
 }
 
 export type ManifestResult = { ok: true; manifest: ModManifest } | { ok: false; errors: string[] };
@@ -457,8 +472,33 @@ export function validateModManifest(
     } satisfies ModCar;
   });
 
-  if (!manifest.tracks?.length && !manifest.cars?.length && !manifest.skins?.length) {
-    p.add("mod.json", "adds nothing: list at least one of tracks, cars or skins");
+  const kitIds = new Set<string>();
+  manifest.kits = list(p, "kits", raw.kits, 32, (v, where) => {
+    if (!isRecord(v)) return void p.add(where, "must be an object");
+    const colour = (k: string, fallback?: string): string => {
+      const c = v[k] ?? fallback;
+      if (typeof c === "string" && HEX_COLOUR.test(c)) return c.toLowerCase();
+      p.add(`${where}.${k}`, 'must be a colour "#rrggbb"');
+      return "#000000";
+    };
+    const primary = colour("primary");
+    const wordmark = str(p, `${where}.wordmark`, v.wordmark, { max: 24, optional: true });
+    return {
+      id: localId(p, `${where}.id`, v.id, kitIds) ?? "",
+      name: str(p, `${where}.name`, v.name, { max: 40 }) ?? "",
+      primary,
+      secondary: colour("secondary", "#16181d"),
+      tertiary: colour("tertiary", "#f2f4f7"),
+      helmet: colour("helmet", primary),
+      accent: colour("accent", primary),
+      blanket: colour("blanket", primary),
+      floor: oneOf(p, `${where}.floor`, v.floor, ["light", "dark"] as const, true) ?? "light",
+      ...(wordmark ? { wordmark } : {}),
+    } satisfies ModTeamKit;
+  });
+
+  if (!manifest.tracks?.length && !manifest.cars?.length && !manifest.skins?.length && !manifest.kits?.length) {
+    p.add("mod.json", "adds nothing: list at least one of tracks, cars, skins or kits");
   }
   return p.list.length ? { ok: false, errors: p.list } : { ok: true, manifest };
 }
