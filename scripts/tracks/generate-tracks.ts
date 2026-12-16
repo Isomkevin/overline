@@ -105,6 +105,8 @@ function main() {
           direction: opt("direction") as TrackSpec["direction"] | undefined,
           elevationM: num("elevation"),
           name: count === 1 ? opt("name") : undefined,
+          // new circuits must race well (src/lib/trackgen/flow.ts); --flow 0 turns the gate off
+          minFlow: num("flow") ?? 75,
         };
     for (const k of Object.keys(spec) as (keyof TrackSpec)[]) if (spec[k] === undefined) delete spec[k];
     const t0 = Date.now();

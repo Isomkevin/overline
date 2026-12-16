@@ -787,6 +787,8 @@ export interface PitStrategyState {
   nextCompound: TireCompound;
   repairDamage: boolean;
   boxRequested: boolean;
+  /** A new front wing at the next stop (the team principal's call at the pit wall) */
+  newWing?: boolean;
 }
 
 export interface PitTelemetry {

@@ -20,6 +20,7 @@
  *
  * No three.js and no DOM, so the browser can generate a circuit on demand as well as the `tracks:generate` script.
  */
+import { assessFlow } from "./flow";
 import { circuitName, cornerName, type CornerKind } from "./names";
 import { between, hashString, makeRng, weighted, type Rng } from "./rng";
 import { sanitizeSpec, specId, type TrackCharacter, type TrackSpec } from "./spec";
@@ -491,6 +492,8 @@ export interface GeneratedStats {
   refLapS: number;
   /** blueprints drawn before one passed every check */
   attempts: number;
+  /** racing flow (flow.ts): its score out of 100, overtaking places, braking zones, corner kinds, longest run of one kind */
+  flow?: { score: number; overtakingZones: number; brakingZones: number; kinds: number; longestRun: number };
 }
 
 export interface GeneratedTrack {
@@ -539,11 +542,23 @@ export function generateTrack(input: Partial<TrackSpec> & { seed: string }): Gen
     const ro = racingLine(samples, half - 2.3);
     const speed = speedProfile(samples, ro);
     const ys = elevation(rng, samples.length, spec.elevationM);
-    const data = dress({ spec, name, place: named.place, samples, trace, scale, ro, speed, ys, clear, mainLen });
     const kinds: Record<CornerKind, number> = { hairpin: 0, medium: 0, fast: 0, chicane: 0 };
     for (const t of trace.turns) kinds[t.seg.corner]++;
     let longest = mainLen;
     for (const s of closed) if (s.kind === "straight") longest = Math.max(longest, s.len * scale);
+    // racing flow (flow.ts): a valid layout without places to pass, variety or rhythm is drawn again
+    const flow = assessFlow({
+      vKmh: speed.vKmh,
+      corners: trace.turns.map((t) => t.seg.corner),
+      lengthM: spec.lengthM,
+      longestStraightM: longest,
+      elevationM: Math.max(...ys) - Math.min(...ys),
+      elevationAskedM: spec.elevationM,
+      sampleM: SAMPLE_SPACING_M,
+    });
+    // the gate is part of the spec: a circuit made with it rebuilds the same; one made before it, as it always was
+    if (spec.minFlow && flow.score < spec.minFlow && attempt < MAX_ATTEMPTS) continue;
+    const data = dress({ spec, name, place: named.place, samples, trace, scale, ro, speed, ys, clear, mainLen });
     return {
       id: specId(spec),
       spec,
@@ -560,6 +575,7 @@ export function generateTrack(input: Partial<TrackSpec> & { seed: string }): Gen
         minClearanceM: round(clear.min, 1),
         refLapS: round(speed.lapS, 2),
         attempts: attempt,
+        flow: { score: flow.score, overtakingZones: flow.overtakingZones, brakingZones: flow.brakingZones, kinds: flow.kinds, longestRun: flow.longestRun },
       },
     };
   }

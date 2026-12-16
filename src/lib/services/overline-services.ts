@@ -48,7 +48,7 @@ export interface Capabilities {
   };
 }
 
-export type ServicesPurpose = "default" | "engineer" | "overlord" | "coach" | "creator";
+export type ServicesPurpose = "default" | "engineer" | "overlord" | "coach" | "creator" | "commentary";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; reason: string; code?: string; status?: number };
 

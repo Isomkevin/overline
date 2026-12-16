@@ -293,6 +293,32 @@ function jackGeometry(): THREE.BufferGeometry {
   return mergeGeometries([head, frame, handle, grip, ...wheels].map((g) => g.toNonIndexed()))!;
 }
 
+/**
+ * A front wing as the nose crew carries it: the main plane and two flaps swept across, the endplates, the two pylons
+ * that bolt it to the nose. Origin at its middle, +Z its front, about 1.9 m wide
+ */
+function wingGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const plane = (w: number, d: number, y: number, z: number, tilt: number) => {
+    const g = new RoundedBoxGeometry(w, 0.022, d, 2, 0.008);
+    g.rotateX(tilt);
+    g.translate(0, y, z);
+    parts.push(g);
+  };
+  plane(1.86, 0.3, 0.0, 0.1, -0.05);
+  plane(1.7, 0.16, 0.06, -0.1, -0.35);
+  plane(1.55, 0.12, 0.12, -0.24, -0.6);
+  for (const sx of [-1, 1]) {
+    const ep = new RoundedBoxGeometry(0.02, 0.26, 0.52, 2, 0.006);
+    ep.translate(sx * 0.93, 0.08, 0.0);
+    parts.push(ep);
+    const py = new RoundedBoxGeometry(0.025, 0.2, 0.08, 1, 0.005);
+    py.translate(sx * 0.12, 0.13, -0.05);
+    parts.push(py);
+  }
+  return mergeGeometries(parts.map((g) => g.toNonIndexed()))!;
+}
+
 /** The release light on its stand: pole, housing, and the lamp face (its colour set per instance) */
 function lightStandGeometry(): THREE.BufferGeometry {
   const pole = new THREE.CylinderGeometry(0.03, 0.035, 2.1, 8);
@@ -335,11 +361,12 @@ export type Part =
   | "band"
   | "jack"
   | "stand"
-  | "lamp";
+  | "lamp"
+  | "wing";
 
 interface PartDef {
   geo: () => THREE.BufferGeometry;
- mat: "suit" | "suitPanelled" | "patch" | "suit2" | "dark" | "helmet" | "visor" | "gun" | "rubber" | "rim" | "band" | "steel" | "lamp";
+ mat: "suit" | "suitPanelled" | "patch" | "suit2" | "dark" | "helmet" | "visor" | "gun" | "rubber" | "rim" | "band" | "steel" | "lamp" | "carbon";
   /** Instances per figure (limbs: two); kit is counted per crew */
   per: number;
   colour?: boolean;
@@ -368,6 +395,7 @@ const PARTS: Record<Part, PartDef> = {
   jack: { geo: jackGeometry, mat: "steel", per: 1 },
   stand: { geo: lightStandGeometry, mat: "dark", per: 1 },
   lamp: { geo: lampGeometry, mat: "lamp", per: 1, colour: true },
+  wing: { geo: wingGeometry, mat: "carbon", per: 1 },
 };
 
 export interface CrewMeshes {
@@ -398,6 +426,7 @@ export function createCrewMeshes(maxFigures: number, maxKit: number): CrewMeshes
     band: new THREE.MeshStandardMaterial({ roughness: 0.5 }),
     steel: new THREE.MeshStandardMaterial({ color: 0x9aa1ab, roughness: 0.35, metalness: 0.85 }),
     lamp: new THREE.MeshBasicMaterial({ toneMapped: false }),
+    carbon: new THREE.MeshStandardMaterial({ color: 0x1b1d22, roughness: 0.32, metalness: 0.35 }),
   };
   const meshes = new Map<Part, THREE.InstancedMesh>();
   const counts = new Map<Part, number>();
@@ -412,7 +441,7 @@ export function createCrewMeshes(maxFigures: number, maxKit: number): CrewMeshes
     }
     if (!geo.getAttribute("color")) geo.computeVertexNormals();
     geos.push(geo);
-    const figurePart = !["gun", "tyre", "rim", "band", "jack", "stand", "lamp"].includes(name);
+    const figurePart = !["gun", "tyre", "rim", "band", "jack", "stand", "lamp", "wing"].includes(name);
     const cap = figurePart ? maxFigures * def.per : maxKit * (name === "tyre" || name === "rim" || name === "band" ? 4 : name === "gun" ? 1 : 1);
     const m = new THREE.InstancedMesh(geo, mats[def.mat] as THREE.Material, Math.max(1, cap));
     m.name = `PitCrew_${name}`;

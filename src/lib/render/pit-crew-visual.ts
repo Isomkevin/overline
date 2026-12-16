@@ -43,11 +43,13 @@ export interface PitCrewVisual {
   readonly group: THREE.Group;
   /** This frame's stops; `dtS` moves each crew's clock on between the simulation's updates */
   update(entries: readonly PitCrewEntry[], dtS: number): void;
+  /** Where each crew's people stand and how (box frame), for the clearance checks */
+  inspect(): { job: string; corner: number; side: number; x: number; z: number; face: number; pose: Pose }[][];
   dispose(): void;
 }
 
 const MAX_CREWS = 5;
-const PEOPLE = 17;
+const PEOPLE = 19;
 /** A crew stays this long after its car has gone (s) */
 const LINGER_S = 3;
 
@@ -58,6 +60,8 @@ const HUB_Z = [1.86, 1.86, -1.54, -1.54];
 const HUB_Y = 0.35;
 /** The jacks' heads: under the nose, under the rear crash structure */
 const JACK_FRONT_Z = 3.4;
+/** The front wing's middle (box frame), where the nose crew works */
+const WING_Z = 3.05;
 const JACK_REAR_Z = -2.3;
 
 const k = (p: Partial<Pose>): Pose => {
@@ -79,7 +83,7 @@ export const POSES = {
   release: k({ lArm: 0.15, lElbow: 0.3, rArm: 0.95, rElbow: 1.05, rOut: 0.05, nod: 0.05, lean: 0.06 }),
 } satisfies Record<string, Pose>;
 
-type Job = "gunner" | "off" | "on" | "frontJack" | "rearJack" | "stabiliser" | "release";
+type Job = "gunner" | "off" | "on" | "frontJack" | "rearJack" | "stabiliser" | "release" | "nose";
 
 interface Person {
   job: Job;
@@ -136,6 +140,9 @@ function newCrew(): Crew {
   add("stabiliser", 0, 1);
   add("stabiliser", 0, -1);
   add("release");
+  // the nose crew: at the front wing for a nose change, else standing by at the garage side
+  add("nose", 0, 1);
+  add("nose", 0, -1);
   return {
     bodies: null,
     dressed: "",
@@ -270,10 +277,33 @@ export function createPitCrewVisual(): PitCrewVisual {
       }
       case "stabiliser": {
         const holding = plan ? t >= plan.jackUpS - 0.1 && t < plan.jackDownS + 0.1 : false;
-        x = p.side * (holding ? 1.12 : lerp(1.45, 2.2, clear));
+        // kneeling at the sidepod with the arms on the car: far enough out that the knees stay clear of it
+        x = p.side * (holding ? 1.36 : lerp(1.55, 2.2, clear));
         z = 0.15;
         face = p.side > 0 ? -Math.PI / 2 : Math.PI / 2;
         pose = holding ? POSES.stabilise : clear > 0.5 ? POSES.stand : POSES.ready;
+        break;
+      }
+      case "nose": {
+        const w = plan?.wing;
+        const g = en.garageSide ?? 1;
+        if (!w) {
+          // standing by on the garage side, a step back from the front wheel
+          x = g * (3.0 + (p.side > 0 ? 0 : 0.7));
+          z = 2.6 + (p.side > 0 ? 0.4 : -0.3);
+          face = g > 0 ? -Math.PI / 2 : Math.PI / 2;
+          pose = POSES.stand;
+          break;
+        }
+        // at the wing's tips, out in front of the nose; then off with the old one, in with the new
+        const free = smooth((t - w.offS) / 0.5);
+        const fit = smooth((t - (w.onS - 1.4)) / 1.2);
+        const done = smooth((t - w.onS - 0.2) / 0.6);
+        x = p.side * lerp(1.34, 1.46, free * (1 - fit));
+        z = WING_Z + lerp(0.5, 0.95, free * (1 - fit)) + done * 0.6;
+        face = Math.PI + p.side * 0.25;
+        pose = done > 0.5 ? (clear > 0.5 ? POSES.stand : POSES.ready) : t >= w.offS - 0.6 ? POSES.offer : POSES.ready;
+        if (clear > 0) x = lerp(x, p.side * 2.4, clear);
         break;
       }
       case "release": {
@@ -292,6 +322,16 @@ export function createPitCrewVisual(): PitCrewVisual {
       p.face = face;
       p.placed = true;
       Object.assign(p.pose, pose);
+    }
+    // Crossing to the car's other side: round the nose (or the tail), never through the car
+    if (p.placed && Math.sign(x) !== Math.sign(p.x) && Math.abs(p.x) > 0.3 && Math.abs(x) > 0.3) {
+      const frontWay = p.z > 0;
+      const clearZ = frontWay ? WING_Z + 1.55 : JACK_REAR_Z - 1.0;
+      if (frontWay ? p.z < clearZ - 0.15 : p.z > clearZ + 0.15) {
+        x = p.x;
+        z = clearZ;
+        pose = POSES.stand;
+      }
     }
     const kMove = 1 - Math.exp(-dt * 7);
     const dx = (x - p.x) * kMove;
@@ -369,6 +409,13 @@ export function createPitCrewVisual(): PitCrewVisual {
     const lift = jacked ? 0.32 : 0;
     meshes.add("jack", kit(box, 0, 0, JACK_FRONT_Z, 0, lift));
     meshes.add("jack", kit(box, 0, 0, JACK_REAR_Z, Math.PI, lift));
+    // A new front wing: carried in by the nose crew, held at the nose, gone onto the car once it is locked on
+    const w = plan?.wing;
+    if (w && t >= w.offS && t < w.onS) {
+      const fit = smooth((t - (w.onS - 1.4)) / 1.2);
+      const zz = WING_Z + lerp(0.95, 0, fit);
+      meshes.add("wing", kit(box, 0, lerp(0.62, 0.12, fit), zz, 0));
+    }
     // The release light: red, then green at the release
     const g = en.garageSide ?? 1;
     meshes.add("stand", kit(box, g * 2.25, 0, 3.55, g > 0 ? -Math.PI / 2 : Math.PI / 2));
@@ -445,6 +492,9 @@ export function createPitCrewVisual(): PitCrewVisual {
         drawKit(c, t);
       }
       meshes.end();
+    },
+    inspect() {
+      return crews.filter((c) => c.key).map((c) => c.people.map((p) => ({ job: p.job, corner: p.corner, side: p.side, x: p.x, z: p.z, face: p.face, pose: p.pose })));
     },
     dispose() {
       meshes.dispose();

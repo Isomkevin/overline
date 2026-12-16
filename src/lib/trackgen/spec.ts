@@ -27,6 +27,11 @@ export interface TrackSpec {
   elevationM: number;
   /** The circuit's name; absent: one is made up from the seed */
   name?: string;
+  /**
+   * The least racing-flow score a layout must reach (flow.ts): layouts below it are drawn again. New circuits ask for
+   * `MIN_FLOW_SCORE`; circuits made before the gate have none, and rebuild exactly as they were
+   */
+  minFlow?: number;
 }
 
 /** What the generator can build: a request outside these is clamped to them */
@@ -69,12 +74,13 @@ export function sanitizeSpec(input: Partial<Record<keyof TrackSpec, unknown>>): 
     direction,
     elevationM: Math.round(clamp(finite(input.elevationM, DEFAULT_SPEC.elevationM), SPEC_LIMITS.elevationM)),
     ...(name ? { name } : {}),
+    ...(typeof input.minFlow === "number" && Number.isFinite(input.minFlow) && input.minFlow > 0 ? { minFlow: Math.round(Math.min(90, input.minFlow)) } : {}),
   };
 }
 
 /** A circuit's id from its spec: stable, short and safe as a folder name */
 export function specId(spec: TrackSpec): string {
-  const key = JSON.stringify([spec.seed, spec.lengthM, spec.widthM, spec.corners, spec.character, spec.direction, spec.elevationM]);
+  const key = JSON.stringify([spec.seed, spec.lengthM, spec.widthM, spec.corners, spec.character, spec.direction, spec.elevationM, ...(spec.minFlow ? [spec.minFlow] : [])]);
   let h = 0x811c9dc5;
   for (let i = 0; i < key.length; i++) {
     h ^= key.charCodeAt(i);

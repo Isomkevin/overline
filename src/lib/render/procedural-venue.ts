@@ -1,3 +1,4 @@
+import { venueTheme } from "@/lib/trackgen/identity";
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { TrackSamplePoint } from "@/types/f1";
@@ -457,6 +458,8 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
   const n = samples.length;
   if (n < 8) return group;
   const rng = rngFor(o.id);
+  // the circuit's own look (trackgen/identity.ts): its roofs, concrete, seats and woods
+  const theme = venueTheme(o.id);
   const grid = new SampleGrid(samples, o.wallOuterAt);
   const groundAt = o.groundAt ?? (() => o.groundY);
   /**
@@ -625,9 +628,9 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
   const crowd = crowdTexture(rng);
   const front = pitFrontTexture();
   const meshes = [
-    meshOf(concrete, new THREE.MeshStandardMaterial({ color: 0xbfc4cc, roughness: 0.9 }), "Venue_Concrete"),
-    meshOf(seats, new THREE.MeshStandardMaterial({ color: crowd ? 0xffffff : 0x3b4252, map: crowd, roughness: 0.95 }), "Venue_Seats"),
-    meshOf(roofs, new THREE.MeshStandardMaterial({ color: 0x1b1f27, roughness: 0.6, metalness: 0.3 }), "Venue_Roofs"),
+    meshOf(concrete, new THREE.MeshStandardMaterial({ color: theme.concrete, roughness: 0.9 }), "Venue_Concrete"),
+    meshOf(seats, new THREE.MeshStandardMaterial({ color: crowd ? new THREE.Color(0xffffff).lerp(new THREE.Color(theme.seats), 0.25) : theme.seats, map: crowd, roughness: 0.95 }), "Venue_Seats"),
+    meshOf(roofs, new THREE.MeshStandardMaterial({ color: theme.roof, roughness: 0.6, metalness: 0.3 }), "Venue_Roofs"),
     meshOf(fronts, new THREE.MeshStandardMaterial({ color: front ? 0xffffff : 0xd9dde3, map: front, roughness: 0.5 }), "Venue_PitFront"),
   ];
   for (const m of meshes) if (m) group.add(m);
@@ -659,7 +662,7 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
     const b = node(i, j + 1) + (node(i + 1, j + 1) - node(i, j + 1)) * sx;
     return a + (b - a) * sz;
   };
-  const wanted = o.light ? 450 : 1100;
+  const wanted = Math.round((o.light ? 450 : 1100) * theme.treeDensity);
   const trees: { x: number; y: number; z: number; h: number; tone: number }[] = [];
   for (let tries = 0; tries < wanted * 12 && trees.length < wanted; tries++) {
     const x = minX + rng() * (maxX - minX);
@@ -675,7 +678,7 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
     const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 1, 6);
     trunkGeo.translate(0, 0.5, 0);
     const crownGeo = crownGeometry();
-    const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 1 }), trees.length);
+    const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: theme.trunk, roughness: 1 }), trees.length);
     const crowns = new THREE.InstancedMesh(crownGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }), trees.length);
     trunks.name = "Venue_TreeTrunks";
     crowns.name = "Venue_TreeCrowns";
@@ -694,7 +697,7 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
       m.compose(v.set(t.x, t.y + t.h * 0.62, t.z), q, sc.set(r, t.h * 0.42, r));
       crowns.setMatrixAt(i, m);
       // conifers darker and bluer, broadleaf lighter: one hue range across the woods
-      colour.setHSL(0.24 + t.tone * 0.09, 0.42 + t.tone * 0.12, 0.2 + (1 - t.tone) * 0.1);
+      colour.setHSL(theme.crownHue[0] + t.tone * (theme.crownHue[1] - theme.crownHue[0]), theme.crownSat + t.tone * 0.1, theme.crownLight + (1 - t.tone) * 0.1);
       crowns.setColorAt(i, colour);
     });
     for (const im of [trunks, crowns]) {

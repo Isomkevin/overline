@@ -50,6 +50,8 @@ export interface ServicePlan {
   corners: CornerPlan[];
   /** Repairs from the stop to (s; 0: none) */
   repairEndS: number;
+  /** A front wing change: the old wing off at, the new one on and locked at (s) */
+  wing?: { offS: number; onS: number };
   /** The lollipop goes up: the car may go (s) */
   releaseS: number;
   /** How long the car stands (s): the release */
@@ -90,6 +92,8 @@ export interface ServiceOrder {
   tyres: boolean;
   /** Repair time (s; 0: none) */
   repairS: number;
+  /** A new front wing (the nose crew takes the old one off and fits the new one with the car up) */
+  wing?: boolean;
 }
 
 /**
@@ -132,7 +136,16 @@ export function planService(crewIn: Partial<CrewAttributes> | null | undefined, 
       wheelsDoneS = Math.max(wheelsDoneS, doneS);
     }
   }
-  const repairEndS = order.repairS > 0 ? jackUpS + order.repairS : 0;
+  let repairEndS = order.repairS > 0 ? jackUpS + order.repairS : 0;
+  // A new nose: two on the wing release it and carry it off, the new one goes on and is locked (drawn last, so a stop
+  // without one draws the same numbers as before)
+  let wing: ServicePlan["wing"];
+  if (order.wing) {
+    const offS = jackUpS + step(1.5, crew.wheels);
+    const onS = offS + step(4.6, crew.wheels);
+    wing = { offS: round2(offS), onS: round2(onS) };
+    repairEndS = Math.max(repairEndS, onS);
+  }
   let jackDownS = Math.max(wheelsDoneS, repairEndS) + step(0.16, crew.jacks);
   if (error?.kind === "jack-slip") jackDownS += error.lostS;
   const releaseS = jackDownS + step(0.22, crew.release);
@@ -141,6 +154,7 @@ export function planService(crewIn: Partial<CrewAttributes> | null | undefined, 
     jackDownS: round2(jackDownS),
     corners,
     repairEndS: round2(repairEndS),
+    ...(wing ? { wing } : {}),
     releaseS: round2(releaseS),
     totalS: round2(releaseS),
     error,

@@ -62,6 +62,12 @@ export interface PaddockBrief {
   engineerMode: boolean;
   /** The player's team as the Paddock has it: its name, colour and number, for the crew's kit and the race's garage */
   team?: { name: string; colour: string; number: string };
+  /** The plan as the race runs it, when the Paddock kept one (else the race reads `plan`'s text for its laps) */
+  racePlan?: import("./race-plan").RacePlan;
+  /** The pit crew as the Paddock keeps it: its level and drill (0-1 of the most it can carry) */
+  crewInfo?: { level: number; drill: number };
+  /** The circuit as the Paddock names it */
+  trackId?: string;
 }
 
 /** The active career's id, or null (no career: the race isn't a career round) */
@@ -150,6 +156,9 @@ export function paddockBrief(trackId: string, careerId = activeCareerId(), grid?
     parts: (me?.fitted ?? []).map((id) => partById(id)).filter((p) => !!p).map((p) => ({ name: p!.name, grey: compliance(book!, p!).status === "grey" })),
     engineerMode: s?.engineerMode === true,
     team: me ? { name: me.name, colour: me.colour, number: "01" } : undefined,
+    racePlan: s?.plans.find((p) => p.trackId === trackId)?.plan,
+    crewInfo: me ? { level: me.staff.pitcrew, drill: (me.drill ?? 0) / 0.25 } : undefined,
+    trackId,
   };
 }
 

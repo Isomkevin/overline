@@ -5,6 +5,7 @@
  * A career's drivers are its rivals' ids (stable across the codes a player's own code can change); the race maps them
  * to the codes on track. The player's car is `PLAYER_KEY`.
  */
+import { updatePaddockSave } from "../paddock-save-io";
 import type { CarPerformanceSpec } from "@/lib/sim/performance-spec";
 import type { CareerRun } from "@/lib/career/career-state";
 import { advanceRound, createWorld, raceCrews, raceSpecs, simulateRound, type RoundResult, type TechWorld } from "./world";
@@ -81,12 +82,53 @@ export function loadTech(info: GridInfo): SavedWorld {
     all[info.careerId] = w;
     writeAll(all);
   }
+  // the money as the one account has it
+  const b = ledgerBudget(info.careerId);
+  if (b !== null) w = { ...w, teams: w.teams.map((t) => (t.player ? { ...t, budgetK: b, syncedK: b } : t)) };
   return w;
+}
+
+/**
+ * One account: the Paddock's ledger (paddock-state.ts) holds the team's money; the world keeps a mirror. Whatever the
+ * world earned or spent since the two last agreed (its prize fund, sponsors, fines, deposits, a decision taken in the
+ * world) is booked in the ledger as it is saved, and the mirror set to the ledger's budget. Where the career has no
+ * Paddock save yet, the world's figure stands until it has one.
+ */
+function bookInLedger(careerId: string, w: SavedWorld, label = "Federation: prize fund, sponsors, fines"): SavedWorld {
+  const me = w.teams.find((t) => t.player);
+  if (!me) return w;
+  const delta = Math.round(me.budgetK - (me.syncedK ?? me.budgetK));
+  let budgetK: number | null = null;
+  updatePaddockSave(careerId, (s) => {
+    if (delta) {
+      s.budgetK += delta;
+      s.ledger.unshift({ at: Date.now(), who: "you", text: label, amountK: delta });
+    }
+    budgetK = s.budgetK;
+    return delta ? s : null;
+  });
+  if (budgetK === null) {
+    // no change to write: the ledger's budget as it stands
+    budgetK = ledgerBudget(careerId);
+  }
+  if (budgetK === null) return w;
+  const b = budgetK;
+  return { ...w, teams: w.teams.map((t) => (t.player ? { ...t, budgetK: b, syncedK: b } : t)) };
+}
+
+/** The ledger's budget for a career, or null when it has no Paddock save */
+function ledgerBudget(careerId: string): number | null {
+  let b: number | null = null;
+  updatePaddockSave(careerId, (s) => {
+    b = s.budgetK;
+    return null;
+  });
+  return b;
 }
 
 export function saveTech(careerId: string, w: SavedWorld): void {
   const all = readAll();
-  all[careerId] = w;
+  all[careerId] = bookInLedger(careerId, w);
   writeAll(all);
 }
 
@@ -128,7 +170,7 @@ export function recordTechRound(info: GridInfo, roundIndex: number, result: Roun
   if (w.roundsRecorded?.includes(roundIndex)) return w;
   const next: SavedWorld = { ...advanceRound(w, result), gridKey: w.gridKey, roundsRecorded: [...(w.roundsRecorded ?? []), roundIndex] };
   saveTech(info.careerId, next);
-  return next;
+  return loadTech(info);
 }
 
 /**

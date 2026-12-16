@@ -19,7 +19,11 @@ export type PitWallOrder =
   | { type: "box"; compound: string; repair: boolean }
   | { type: "stayOut" }
   | { type: "engineMap"; map: number }
-  | { type: "brakeBias"; pct: number };
+  | { type: "brakeBias"; pct: number }
+  /** The Paddock's decisions at the pit wall: move the plan's next stop; a new front wing at the next stop; a play stood down */
+  | { type: "planStop"; lap: number; compound: string }
+  | { type: "newWing" }
+  | { type: "standDown"; ref: string };
 
 /** Seconds a finished panel stays up with nobody looking at it */
 const LINGER_S = 14;
@@ -157,6 +161,9 @@ export class PitWallUi {
     else if (e.type === "StayOut") order = { type: "stayOut" };
     else if (e.type === "EngineMap") order = { type: "engineMap", map: Number(p.map) };
     else if (e.type === "BrakeBias") order = { type: "brakeBias", pct: Number(p.pct) };
+    else if (e.type === "PlanStop") order = { type: "planStop", lap: Number(p.lap), compound: String(p.compound ?? "medium") };
+    else if (e.type === "NewWing") order = { type: "newWing" };
+    else if (e.type === "StandDown") order = { type: "standDown", ref: String(p.ref ?? "") };
     else if (e.type === "continue_conversation") {
       const question = e.humanFriendlyMessage || String(p.context ?? "");
       if (question) this.handlers.onAsk(question);

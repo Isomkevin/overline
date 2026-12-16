@@ -56,7 +56,7 @@ export interface PitStepResult {
   /** A speeding call this frame */
   speeding: boolean;
   /** The crew finished this frame: fit `compound`, repair when `repair` */
-  serviced: { compound: TireCompound; repair: boolean } | null;
+  serviced: { compound: TireCompound; repair: boolean; wing?: boolean } | null;
   /** A job went wrong at the stop that finished this frame (pit-crew.ts) */
   crewError: ServicePlan["error"];
 }
@@ -148,6 +148,7 @@ export class PitStopManager {
     if (patch.nextCompound) this.strategy.nextCompound = patch.nextCompound;
     if (typeof patch.repairDamage === "boolean") this.strategy.repairDamage = patch.repairDamage;
     if (typeof patch.boxRequested === "boolean") this.strategy.boxRequested = patch.boxRequested;
+    if (typeof patch.newWing === "boolean") this.strategy.newWing = patch.newWing;
   }
 
   /** The Pit limiter key: no effect in the zone, where it is on by itself */
@@ -258,7 +259,9 @@ export class PitStopManager {
     if (this.phase === "servicing") {
       this.serviceLeftS = Math.max(0, this.serviceLeftS - f.dtS);
       if (this.serviceLeftS <= 0) {
-        serviced = { compound: this.strategy.nextCompound, repair: this.strategy.repairDamage && this.repairSNow > 0 };
+        const wing = !!this.plan?.wing;
+        serviced = { compound: this.strategy.nextCompound, repair: (this.strategy.repairDamage && this.repairSNow > 0) || wing, wing };
+        this.strategy.newWing = false;
         this.phase = "released";
         this.releaseS = RELEASE_S;
         this.servicedThisVisit = true;
@@ -274,7 +277,7 @@ export class PitStopManager {
       if (inBox && speedKmh <= STOP_SPEED_KMH && f.canService) {
         this.repairSNow = this.strategy.repairDamage ? repairS(f.damage, f.punctures) : 0;
         // The crew's plan (pit-crew.ts): tyres and repairs at the same time, the longer job sets the stop
-        this.plan = planService(this.crew, { tyres: true, repairS: this.repairSNow }, Math.random);
+        this.plan = planService(this.crew, { tyres: true, repairS: this.repairSNow, wing: this.strategy.newWing === true }, Math.random);
         this.tyreSNow = Math.max(0, ...this.plan.corners.map((c) => c.doneS));
         this.serviceTotalS = this.plan.totalS;
         this.serviceLeftS = this.serviceTotalS;

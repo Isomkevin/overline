@@ -2,6 +2,7 @@
  * The player's saved controls and driving preferences (localStorage, `bugesera.*` keys).
  * Everything is validated on load: a corrupt or partial save falls back field by field to the defaults.
  */
+import { DEFAULT_COMMENTARY, sanitizeCommentary } from "@/lib/commentary/config";
 import { DEFAULT_SCREEN_SETTINGS, parseScreenSettings, type ScreenSettings } from "@/lib/display/screen-layout";
 import { DEFAULT_RACE_SETUP, parseRaceSetup, type RaceSetup } from "@/lib/sim/race-setup";
 import { TC_SCALE } from "@/lib/sim/tc-levels";
@@ -226,6 +227,8 @@ export interface AudioSettings {
   raceEngineerVolume: number;
   /** Every engineer call shown as a caption too */
   raceEngineerCaptions: boolean;
+  /** Race commentary (lib/commentary): the booth, its presets and switches */
+  commentary: import("@/lib/commentary/config").CommentarySettings;
   /** A local AI answering the radio (ai/engineer-radio.ts); voice questions through the browser's speech recognition */
   engineerAi: {
     provider: "off" | "ollama" | "openai" | "cloud";
@@ -810,6 +813,7 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   raceEngineer: "standard",
   raceEngineerVolume: 0.9,
   raceEngineerCaptions: true,
+  commentary: DEFAULT_COMMENTARY,
   engineerAi: { provider: "off", url: "http://localhost:11434", model: "llama3.2", voiceInput: false, voiceEngine: "local" },
 };
 
@@ -1338,6 +1342,7 @@ function parseAudio(v: unknown): AudioSettings {
     raceEngineer: oneOf(v.raceEngineer, ["off", "minimal", "standard", "professional"] as const, d.raceEngineer),
     raceEngineerVolume: num(v.raceEngineerVolume, 0, 1, d.raceEngineerVolume),
     raceEngineerCaptions: bool(v.raceEngineerCaptions, d.raceEngineerCaptions),
+    commentary: sanitizeCommentary(v.commentary),
     engineerAi: parseEngineerAi(v.engineerAi, d.engineerAi),
   };
 }

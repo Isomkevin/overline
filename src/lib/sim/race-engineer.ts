@@ -284,6 +284,11 @@ export class RaceEngineer {
     return call;
   }
 
+  /** Calls waiting to be said */
+  get queued(): number {
+    return this.queue.length;
+  }
+
   /** Whether a call waiting should cut in on one being said at this priority */
   preempts(speakingPriority: number): boolean {
     return this.queue.length > 0 && this.queue[0].priority === 1 && speakingPriority > 1;
@@ -299,6 +304,11 @@ const isPlace = (k: EngineerEventKind) => k === "position_gained" || k === "posi
 export class EngineerVoice {
   /** Every call as it is said (the radio caption: nothing the engineer says is heard only) */
   onSay: ((call: EngineerCall) => void) | null = null;
+  /**
+   * The game's audio priority (commentary/voice.ts): the engineer's channel opens when a call is to be said, so the
+   * race commentary stops or ducks under it, and closes when the engineer has nothing more to say
+   */
+  arbiter: { begin(ch: "engineer"): void; end(ch: "engineer"): void; lowerSpeaking(ch: "engineer"): boolean } | null = null;
   private speaking: EngineerCall | null = null;
   private voice: SpeechSynthesisVoice | null = null;
   private readonly synth: SpeechSynthesis | null = typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis : null;
@@ -327,11 +337,17 @@ export class EngineerVoice {
       return;
     }
     if (this.speaking && engineer.preempts(this.speaking.priority)) this.stop();
+    // a call waiting while the commentary has the browser's one voice: the commentary stops for it
+    if (!this.speaking && engineer.queued > 0 && volume > 0 && this.arbiter?.lowerSpeaking("engineer")) this.arbiter.begin("engineer");
     if (this.speaking || this.synth.speaking || this.synth.pending) return;
     const call = engineer.next(now);
-    if (!call) return;
+    if (!call) {
+      this.arbiter?.end("engineer");
+      return;
+    }
     this.onSay?.(call);
     if (volume <= 0) return;
+    this.arbiter?.begin("engineer");
     const u = new SpeechSynthesisUtterance(call.text);
     const voice = this.pickVoice();
     if (voice) u.voice = voice;

@@ -190,3 +190,92 @@ Each phase ends only when its exit criteria hold.
 - A practice stop runs a four-tyre stop only (no repair, no front wing).
 - Drill and practice live in the technical world's save. The demo Paddock has a demo crew.
 - The pit-stop log is per browser, like the rest of the Paddock's save.
+
+
+## 9. Progress, second pass (16 December 2026)
+
+Each of the five gaps, what changed, the evidence, and what is still open.
+
+### Gap 3, one source of truth between management and racing: mostly closed
+
+- **One budget.** The Paddock's ledger is the only account. Every save of the technical world books its earnings and
+  costs into the ledger at once (`tech/store.ts`, `bookInLedger`), and every load reads the budget back from it.
+  Checked in `verify-paddock-link.ts`.
+- **The race runs the plan.** The strategist's plan is stints the race runs (`paddock/race-plan.ts`,
+  `paddock/paddock-race-link.ts`): the engineer warns a lap before each planned stop and calls it on the lap, with the
+  planned tyres.
+- **Team decisions at the pit wall**, each kept in the Paddock as it is taken (`paddock/pit-wall-link.ts`):
+  - move the next stop, or change its tyres;
+  - order a new front wing, paid from the budget;
+  - stand down a grey-area play.
+  - The team's pit-wall panel shows the plan, budget, crew, plays and nose damage, and comes up by itself when the
+    nose is damaged.
+- **Still open:** tyre sets are not allocated per weekend.
+
+### Gap 4, pit-stop presentation: improved, not at the bar
+
+- **Front-wing change.** A real step in the crew's plan, with a nose crew of two and the new wing carried in. The stop
+  takes longer, and the front jack stays up until the wing is on.
+- **Sounds.** Guns, jacks, the nose and the release, timed from the crew's plan, in the race and in the garage practice
+  (`audio/pit-stop-sounds.ts`).
+- **Cameras.** The lane camera keeps inside the pit-wall line, and the turn-in shot looks into the team's own garage.
+- **Clearance.** `verify-pit-crew-clearance.ts` checks every person's knees, feet, hips, shoulders and head against the
+  car's shape through whole stops:
+  - before this pass: 152 to 734 joint-frames inside the car (stabilisers' knees in the sidepods, a nose-crew foot in
+    the wing);
+  - now: 0 in all three cases. People crossing in front of the car walk round the nose.
+- **Still open:** pose-to-pose motion, simple equipment shapes, no guns' air lines.
+
+### Gap 1, people and animation: partly closed
+
+- Clipping is fixed and checked (above), and the nose crew is added.
+- **Still open:** no motion capture, painted faces, solid hair.
+
+### Gap 2, generated circuits as places: partly closed
+
+- **Racing-flow score** (`trackgen/flow.ts`), made of overtaking zones, corner variety, rhythm, straights, speed
+  spread and elevation.
+  - New circuits must score 75 or more, or the layout is drawn again. The gate is part of the spec, so the circuits made
+    before it rebuild exactly (verify-generated: 8/8).
+  - The listed circuits score 63 to 93.
+  - Of 24 new specs, the gated ones average 93 and the lowest scores 77 (`verify-circuit-flow.ts`).
+- **Five landscapes** (temperate, savanna, arid, coastal, highland), each with its own ground palette, roofs, concrete,
+  seats and woods. Each circuit's landscape is set from its id (`trackgen/identity.ts`).
+- **Still open:**
+  - The buildings share one design.
+  - No circuit-specific signage or landmarks.
+  - The landscapes show more from the air than from the cockpit.
+
+### Gap 5, the race loop's architecture: started
+
+- `drive-session.ts` is down from 10,767 to 10,620 lines. The pit cameras (`render/pit-camera.ts`) and the Paddock link
+  (`paddock/paddock-race-link.ts`) are now modules with narrow inputs, and the link has its own checks.
+- New systems this pass went in as modules from the start: commentary (`lib/commentary/`), pit sounds, the race garage.
+- **Still open:** the bulk of the file.
+
+### New: race commentary
+
+The two-person booth is described in [commentary.md](commentary.md). It follows the race from its status, works fully
+without AI, offline and off, and holds for the engineer's radio.
+
+- **`verify-commentary.ts` passes all 30 checks:**
+  - the right drivers in the pass for the lead;
+  - no invented numbers or drivers reach the air;
+  - silent under the engineer, then back to the line in other words;
+  - offline, the library carries the whole race;
+  - about 0.01 ms a frame.
+- **In the running game:** the intro, the analyst, lights out and a yellow flag, with one interruption and one resume.
+
+### Scorecard changes
+
+| System | Changed scores | Why |
+|---|---|---|
+| Pit stop (race) | Visual 5→6, animation 4→5, gameplay 7→8, integration 7→8 | Nose change, sounds, clearance, plan and decisions from the Paddock |
+| Pit crew and people | Animation 4→5 | No clipping, measured |
+| Generated circuits | Environment 3→4, gameplay 6→7, polish 4→5 | Flow gate, landscapes |
+| Paddock management | Gameplay 6→7, integration 6→8 | One budget, plan executed, pit-wall decisions |
+| Broadcast and cameras | Polish 5→6 | Commentary, pit shots |
+| Race commentary (new) | Gameplay 7, simulation 8, UX 7, integration 8, performance 8, polish 6 | Voices are the browser's |
+
+Nothing passes the release gate yet. The weakest dimensions are still the people's animation, the generated circuits'
+environments and the commentary's voice quality.

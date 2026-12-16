@@ -33,6 +33,20 @@ export interface PitWallState extends RaceContext {
   weather?: { rainPct: number; waterMm: number; trackC: number };
   /** Strikes allowed before a penalty, when the race counts them */
   limitsAllowed?: number;
+  /** The team's side, from the Paddock (a career round): its plan, money, crew and grey-area plays */
+  team?: PitWallTeam;
+}
+
+export interface PitWallTeam {
+  name: string;
+  /** The plan as the race runs it, its stints, and the stop it still has to make */
+  plan?: { title: string; source: "paddock" | "pit-wall"; startCompound: string; stops: { lap: number; compound: string }[]; next?: { lap: number; compound: string } };
+  budgetK?: number;
+  crew?: { level: number; drillPct: number; lastStopS?: number };
+  plays: { ref: string; title: string; risk: number; used: boolean }[];
+  wingCostK: number;
+  frontDamagePct: number;
+  newWingOrdered: boolean;
 }
 
 export interface PitWallExtras {
@@ -43,6 +57,7 @@ export interface PitWallExtras {
   waterMm?: number;
   trackC?: number;
   limitsAllowed?: number;
+  team?: PitWallTeam;
 }
 
 /** The race as the pit wall may know it: the radio's facts plus the crew's plan and the dials an order may turn */
@@ -56,6 +71,7 @@ export function pitWallState(t: CarTelemetry, x: PitWallExtras): PitWallState {
   if (x.rain !== undefined || x.waterMm !== undefined)
     s.weather = { rainPct: Math.round((x.rain ?? 0) * 100), waterMm: Math.round((x.waterMm ?? 0) * 100) / 100, trackC: Math.round(x.trackC ?? 0) };
   if (x.limitsAllowed) s.limitsAllowed = x.limitsAllowed;
+  if (x.team) s.team = x.team;
   const pit = t.pit;
   if (pit) {
     s.pit = {
@@ -192,6 +208,7 @@ const fmtLap = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padSt
 export function gamePanel(question: string, c: PitWallState): string {
   const ask = question.toLowerCase();
   const has = (...w: string[]) => w.some((x) => ask.includes(x));
+  if (c.team && has("plan", "team", "paddock", "budget", "crew", "play", "grey", "gray", "nose", "front wing", "new wing")) return teamPanel(c, ask);
   if (has("flag", "yellow", "vsc", "safety car", "blue")) return flagPanel(c);
   if (has("rain", "wet", "weather", "inter", "slick", "aquaplan")) return weatherPanel(c);
   if (has("fuel", "lift and coast", "save fuel", "short on")) return fuelPanel(c);
@@ -274,6 +291,53 @@ function pacePanel(c: PitWallState): string {
   const head = c.lastLapS ? `h = Headline(${q(`Last lap ${fmtLap(c.lastLapS)}${c.lastLapValid === false ? ", deleted" : ""}`)}, ${q(c.lastLapValid === false ? "warn" : "info")})` : `h = Headline("No timed lap yet")`;
   const chart = laps.length >= 2 ? `l = Laps([${laps.map((v) => v.toFixed(3)).join(", ")}]${c.bestLapS ? `, ${c.bestLapS}` : ""})` : "";
   return program("PACE", "info", [head, chart, statsLine(c)]);
+}
+
+/**
+ * The team principal's panel: the Paddock's plan with its next stop and orders to move it, the money, the crew, a new
+ * front wing when the nose is damaged, the grey-area plays in use with a button to stand each down
+ */
+function teamPanel(c: PitWallState, ask: string): string {
+  const team = c.team!;
+  const lap = c.lap ?? 1;
+  const laps = c.totalLaps ?? lap + 10;
+  const lines: string[] = [];
+  const extra: string[] = [];
+  const calls: string[] = [];
+  const plan = team.plan;
+  const urgentWing = team.frontDamagePct >= 15 && !team.newWingOrdered;
+  if (urgentWing && /nose|wing|damage/.test(ask)) lines.push(`h = Headline(${q(`Front wing ${team.frontDamagePct}% damaged`)}, "warn")`);
+  else if (plan?.next) lines.push(`h = Headline(${q(`Plan: box lap ${plan.next.lap}, ${plan.next.compound}s`)}, ${q(plan.next.lap <= lap ? "warn" : "good")})`);
+  else lines.push(`h = Headline(${q(plan ? "Plan: no more stops" : `${team.name}`)})`);
+  const stats = [
+    team.budgetK !== undefined ? `Stat("Budget", ${q(`€${Math.round(team.budgetK).toLocaleString()}k`)})` : null,
+    team.crew ? `Stat("Crew", ${q(`L${team.crew.level} · drill ${team.crew.drillPct}%`)})` : null,
+    team.crew?.lastStopS !== undefined ? `Stat("Last stop", ${q(team.crew.lastStopS.toFixed(1))}, "s")` : null,
+  ].filter(Boolean);
+  if (stats.length) lines.push(`st = Stats([${stats.join(", ")}])`);
+  if (plan) {
+    const stints = [plan.startCompound, ...plan.stops.map((s) => s.compound)];
+    const ends = [...plan.stops.map((s) => s.lap), laps];
+    const desc = stints.map((cp, i) => `${cp} ${i === 0 ? 1 : ends[i - 1] + 1}-${ends[i]}`).join(" · ");
+    lines.push(`n = Note(${q(`${plan.title}. ${desc}.${plan.source === "pit-wall" ? " Changed at the pit wall." : " From the Paddock."}`)})`);
+    if (plan.next && c.pit?.enabled) {
+      const n = plan.next;
+      const other = (["medium", "hard", "soft"] as const).find((x) => x !== n.compound && (c.pit?.compounds ?? []).includes(x)) ?? "medium";
+      const opts = [
+        `o1 = Option(${q(`Box lap ${n.lap}`)}, "As planned", Call("Keep the plan", @PlanStop(${n.lap}, ${q(n.compound)}), "good"))`,
+        `o2 = Option(${q(`Box lap ${Math.min(laps - 1, n.lap + 3)}`)}, "Extend the stint three laps", Call("Extend 3 laps", @PlanStop(${Math.min(laps - 1, n.lap + 3)}, ${q(n.compound)}), "info"))`,
+        `o3 = Option(${q(`${other}s instead`)}, ${q(`Same lap, ${other} tyres`)}, Call(${q(`Switch to ${other}`)}, @PlanStop(${n.lap}, ${q(other)}), "info"))`,
+      ];
+      if (n.lap > lap) opts.push(`o4 = Option("Box this lap", "Bring the stop forward", Call("Box now", @PlanStop(${lap}, ${q(n.compound)}), "warn"))`);
+      lines.push(`p = Plan([${opts.map((_, i) => `o${i + 1}`).join(", ")}])`);
+      extra.push(...opts);
+    }
+  }
+  if (urgentWing && c.pit?.enabled) calls.push(`Call(${q(`New wing · €${team.wingCostK}k`)}, @NewWing(), "warn")`);
+  if (team.newWingOrdered) lines.push(`w = Note("New front wing ready for the next stop.")`);
+  for (const p of team.plays.slice(0, 2)) calls.push(`Call(${q(`Stand down ${p.ref}`)}, @StandDown(${q(p.ref)}), ${q(p.used ? "warn" : "info")})`);
+  if (calls.length) lines.push(`cs = Calls([${calls.join(", ")}])`);
+  return program("TEAM", urgentWing ? "warn" : "info", lines, extra);
 }
 
 function strategyPanel(c: PitWallState): string {

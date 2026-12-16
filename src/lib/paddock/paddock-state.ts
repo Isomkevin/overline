@@ -17,6 +17,7 @@ import { weaknessOf } from "@/lib/ai/overlord/player-model";
 import { TRACKS, getTrackInfo } from "@/lib/track-registry";
 import { rulebook } from "./rulebook";
 import { paddockGridOf } from "./tech/store";
+import { parsePlan } from "./race-plan";
 import { t } from "@/i18n/runtime";
 
 /** A series as the career screen names it ("GT3 Europe"), not its id made readable ("Gt 3 (Europe)") */
@@ -234,7 +235,8 @@ export interface PaddockSave {
   dev: Record<"aero" | "mechanical" | "power" | "reliability", number>;
   ledger: LedgerLine[];
   plays: { ref: string; title: string; at: number; round: number; risk: number }[];
-  plans: { trackId: string; circuit: string; text: string; at: number }[];
+  /** The race plans adopted, newest first; `plan` is the plan as the race runs it (race-plan.ts) */
+  plans: { trackId: string; circuit: string; text: string; at: number; plan?: import("./race-plan").RacePlan }[];
   hearings: Hearing[];
   memos: Partial<Record<StaffId, { at: number; program: string; decided?: string }>>;
   roundsSeen: number;
@@ -281,6 +283,8 @@ export function savePaddock(s: PaddockSave): void {
     localStorage.setItem(KEY, JSON.stringify(all));
   } catch {}
 }
+
+export { updatePaddockSave } from "./paddock-save-io";
 
 export function resetPaddock(careerId: string): void {
   try {
@@ -346,7 +350,7 @@ export function decide(s: PaddockSave, ctx: PaddockContext, staff: StaffId, d: D
     case "AdoptPlan": {
       if (!ctx.nextRound) return { save: s, ok: false, message: "No round coming up to plan" };
       next.plans = next.plans.filter((p) => p.trackId !== ctx.nextRound!.trackId);
-      next.plans.unshift({ trackId: ctx.nextRound.trackId, circuit: ctx.nextRound.circuit, text: d.title, at: Date.now() });
+      next.plans.unshift({ trackId: ctx.nextRound.trackId, circuit: ctx.nextRound.circuit, text: d.title, at: Date.now(), plan: parsePlan(d.title, ctx.nextRound.laps) ?? undefined });
       log(`Race plan for ${ctx.nextRound.circuit}: ${d.title}`);
       mark(`Adopted ${d.title}`);
       return { save: next, ok: true, message: `Plan set for ${ctx.nextRound.circuit}. The pit wall will brief it.` };

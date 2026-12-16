@@ -59,11 +59,29 @@ export const BrakeBiasAction = defineAction({
   params: z.object({ pct: z.number() }),
 });
 
+export const PlanStopAction = defineAction({
+  name: "PlanStop",
+  description: "Change the team's race plan (kept in the Paddock): its next stop moves to this lap with this compound",
+  params: z.object({ lap: z.number().int().min(1), compound: z.enum(COMPOUNDS) }),
+});
+
+export const NewWingAction = defineAction({
+  name: "NewWing",
+  description: "Fit a new front wing at the next stop, paid from the team's budget (RACE_STATE.team.wingCostK)",
+  params: z.object({}),
+});
+
+export const StandDownAction = defineAction({
+  name: "StandDown",
+  description: "Stop using one of the team's grey-area plays for the rest of the race (RACE_STATE.team.plays)",
+  params: z.object({ ref: z.string() }),
+});
+
 // ── Widgets ──
 
 const CallSchema = z.object({
   label: z.string().describe("What the button does, 2-4 words: 'Box for mediums', 'Lean map'"),
-  action: action().describe("@Box(...), @StayOut(), @EngineMap(n), @BrakeBias(pct), or @ToAssistant(\"follow-up question\")"),
+  action: action().describe("@Box(...), @StayOut(), @EngineMap(n), @BrakeBias(pct), @PlanStop(lap, compound), @NewWing(), @StandDown(ref), or @ToAssistant(\"follow-up question\")"),
   tone: z.enum(["info", "good", "warn", "urgent"]).optional(),
 });
 
@@ -380,7 +398,7 @@ function WallFrame({ topic, tone: t, children }: { topic: string; tone?: string;
 export const pitWallLibrary = createLibrary({
   root: "Wall",
   components: [Wall, Headline, Note, Stats, Stat, Tyres, Gap, Laps, Meter, Flag, Plan, Option, Calls, Call],
-  actions: [BoxAction, StayOutAction, EngineMapAction, BrakeBiasAction],
+  actions: [BoxAction, StayOutAction, EngineMapAction, BrakeBiasAction, PlanStopAction, NewWingAction, StandDownAction],
 });
 
 const EXAMPLES = [
@@ -412,6 +430,7 @@ const RULES = [
   "Keep it small: 3 to 6 children in the Wall. The driver reads it at 300 km/h.",
   "Offer orders only when they help: a Box only with a compound in RACE_STATE.pit.compounds and when pit stops are enabled; EngineMap 1-5; BrakeBias within 3 of RACE_STATE.tuner.brakeBiasPct.",
   "Use Flag only for a flag in RACE_STATE.flags. Use Meter for fuel (RACE_STATE.fuelKg against fuelNeededKg), battery (ersPct), damage (pit.damagePct) or track limits (trackLimits.strikes of trackLimits.allowed).",
+  "The team's side (RACE_STATE.team): its plan from the Paddock, budget, pit crew and grey-area plays. Offer @PlanStop to move the plan's next stop, @NewWing when the car has front-wing damage and the budget covers it, @StandDown for a play in use when a steward is watching. These are the team principal's decisions: they are kept in the Paddock.",
   "For a follow-up question the driver might want, use Call(\"Gap ahead?\", @ToAssistant(\"what's the gap ahead?\")).",
 ];
 

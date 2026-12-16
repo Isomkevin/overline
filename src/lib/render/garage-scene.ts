@@ -27,6 +27,7 @@ import { copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-ri
 import { createPitCrewVisual, type PitCrewVisual } from "./pit-crew-visual";
 import type { ServicePlan } from "@/lib/sim/pit/pit-crew";
 import type { PitBox } from "@/lib/sim/pit/pit-lane";
+import { PitStopSounds } from "@/lib/audio/pit-stop-sounds";
 
 export interface GarageData {
   colour: string;
@@ -152,6 +153,7 @@ export class GarageScene {
   private wheelOff: { car: THREE.Object3D; spare: THREE.Object3D } | null = null;
   /** A practice stop under way: the race's crew visual acting out the plan on the car, set down off its stands */
   private practiceRun: { crew: PitCrewVisual; plan: ServicePlan; t: number; box: PitBox; done: () => void } | null = null;
+  private readonly sounds = new PitStopSounds();
   private data: GarageData;
   private raf = 0;
   private running = false;
@@ -438,6 +440,7 @@ export class GarageScene {
         ? [{ key: "PRACTICE", box: r.box, state: state as "service", plan: r.t >= 0 ? plan : null, elapsedS: Math.max(0, r.t), colour: this.data.colour, compound: "soft", garageSide: 1 as const }]
         : [];
     r.crew.update(entries, dt);
+    this.sounds.update(r.t >= 0 ? plan : null, Math.max(0, r.t), 0.6);
     // the car rises on the jacks while they are under it
     if (this.car && r.t >= 0) {
       const up = r.t >= plan.jackUpS && r.t < plan.jackDownS;

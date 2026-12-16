@@ -244,6 +244,7 @@ export const AUDIO_SPLIT = {
   raceEngineer: "account",
   raceEngineerVolume: "device",
   raceEngineerCaptions: "account",
+  commentary: "account",
   engineerAi: "device",
 } as const satisfies Record<keyof AudioSettings, "account" | "device">;
 

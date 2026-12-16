@@ -46,7 +46,7 @@ export interface ProceduralTerrainOptions {
    * The land's palette: "savanna" (grass and dry grass, red earth: East Africa's highlands) or "temperate" (greener
    * meadow and woodland, brown earth). Default savanna
    */
-  biome?: "savanna" | "temperate";
+  biome?: "savanna" | "temperate" | "arid" | "coastal" | "highland";
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -627,7 +627,55 @@ interface Palette {
   dryShare: number;
 }
 
-const PALETTES: Record<"savanna" | "temperate", Palette> = {
+const PALETTES: Record<"savanna" | "temperate" | "arid" | "coastal" | "highland", Palette> = {
+  // desert: sand and ochre, scrub where there is any, little green
+  arid: {
+    grass: new THREE.Color("#a08a55"),
+    grassLush: new THREE.Color("#7d7a45"),
+    dry: new THREE.Color("#c9ae78"),
+    straw: new THREE.Color("#d8bf8a"),
+    earth: new THREE.Color("#b5733f"),
+    earthDark: new THREE.Color("#8c5530"),
+    verge: new THREE.Color("#9c8a52"),
+    farmA: new THREE.Color("#a99a62"),
+    farmB: new THREE.Color("#c2a86e"),
+    farmC: new THREE.Color("#8a8350"),
+    banana: new THREE.Color("#6a7040"),
+    mud: new THREE.Color("#8a6a45"),
+    dryShare: 1,
+  },
+  // by the sea: bright grass, pale sandy earth
+  coastal: {
+    grass: new THREE.Color("#5f8a3a"),
+    grassLush: new THREE.Color("#4a7a33"),
+    dry: new THREE.Color("#b9b07a"),
+    straw: new THREE.Color("#d6cc95"),
+    earth: new THREE.Color("#c2a77a"),
+    earthDark: new THREE.Color("#9c8660"),
+    verge: new THREE.Color("#5c8a38"),
+    farmA: new THREE.Color("#6a9440"),
+    farmB: new THREE.Color("#aaa865"),
+    farmC: new THREE.Color("#4f8036"),
+    banana: new THREE.Color("#3a6a2e"),
+    mud: new THREE.Color("#8d7a5a"),
+    dryShare: 0.5,
+  },
+  // highlands: dark wet grass, grey rock, peat
+  highland: {
+    grass: new THREE.Color("#3f6332"),
+    grassLush: new THREE.Color("#2f5228"),
+    dry: new THREE.Color("#6c7a50"),
+    straw: new THREE.Color("#8b8a62"),
+    earth: new THREE.Color("#6a6660"),
+    earthDark: new THREE.Color("#4a4744"),
+    verge: new THREE.Color("#3d6230"),
+    farmA: new THREE.Color("#466b36"),
+    farmB: new THREE.Color("#7c8358"),
+    farmC: new THREE.Color("#33582b"),
+    banana: new THREE.Color("#2a4a24"),
+    mud: new THREE.Color("#433b30"),
+    dryShare: 0.2,
+  },
   savanna: {
     grass: new THREE.Color("#58752a"),
     grassLush: new THREE.Color("#3e6322"),
