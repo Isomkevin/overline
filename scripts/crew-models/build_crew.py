@@ -1,0 +1,699 @@
+"""
+Builds Overline's people as skinned glTF models from MakeHuman's CC0 base mesh, skeleton and body targets, in headless
+Blender (the `bpy` module): a pit-crew member in a race suit, helmet on, and garage staff in team shirts.
+
+  python3 scripts/crew-models/build_crew.py <makehuman data dir> <out dir>
+
+What it makes, per person:
+- the body shaped by MakeHuman's macro targets (sex, age, muscle, weight, height, ethnic mix), in metres, +Y up, facing +Z
+- MakeHuman's default skeleton (163 bones) and its skin weights, the mesh decimated for a game (about 9,000 triangles)
+- a clothing texture baked in the mesh's UV space from 3-D rules (`paint`): which parts are suit, gloves, boots, skin;
+  the suit's dark side panels, shoulders, belt and reflective stripes; the team's wordmark on the chest and back. Its
+  channels are masks the game colours per team (R: the team's colour, G: dark trim, B: white), so one model serves
+  every team. Skin and hair get their own baked colour texture
+- a helmet (shell and visor) on the head bone for the crew
+
+The base mesh, skeleton, weights and targets are CC0 (MakeHuman, released September 2020); everything here is made
+from them and from code, so the models are Overline's to ship.
+"""
+import json
+import math
+import os
+import sys
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+MH = sys.argv[1] if len(sys.argv) > 1 else "/tmp/mh/makehuman/data"
+OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/crew-out"
+os.makedirs(OUT, exist_ok=True)
+TEX = 2048
+SCALE = 0.1  # MakeHuman's units are decimetres
+
+
+# ── The base mesh ──
+def load_obj(path):
+    V, VT, faces = [], [], []
+    group = None
+    for line in open(path):
+        if line.startswith("v "):
+            V.append([float(x) for x in line.split()[1:4]])
+        elif line.startswith("vt "):
+            VT.append([float(x) for x in line.split()[1:3]])
+        elif line.startswith("g "):
+            group = line.split()[1]
+        elif line.startswith("f "):
+            vs, ts = [], []
+            for tok in line.split()[1:]:
+                p = tok.split("/")
+                vs.append(int(p[0]) - 1)
+                ts.append(int(p[1]) - 1 if len(p) > 1 and p[1] else -1)
+            faces.append((group, vs, ts))
+    return np.array(V), np.array(VT), faces
+
+
+def load_target(path):
+    idx, d = [], []
+    for line in open(path):
+        if not line.strip() or line.startswith("#"):
+            continue
+        p = line.split()
+        idx.append(int(p[0]))
+        d.append([float(p[1]), float(p[2]), float(p[3])])
+    return np.array(idx, dtype=int), np.array(d)
+
+
+def shaped(V, mix):
+    """The base mesh with targets applied: `mix` is {target path under targets/macrodetails: weight}"""
+    out = V.copy()
+    for name, w in mix.items():
+        if w == 0:
+            continue
+        i, d = load_target(os.path.join(MH, "targets", "macrodetails", name))
+        if len(i):  # (a target at the base's own shape is empty)
+            out[i] += d * w
+    return out
+
+
+# ── Painting the clothes in UV space ──
+def rasterise(VT, tris_uv, tris_v, P, N, colour_fn, size):
+    """For every texel each triangle covers: its 3-D point and normal (barycentric), coloured by `colour_fn`"""
+    img = np.zeros((size, size, 4), dtype=np.float32)
+    uv = VT * size
+    for (ta, tb, tc), (va, vb, vc) in zip(tris_uv, tris_v):
+        a, b, c = uv[ta], uv[tb], uv[tc]
+        x0, x1 = int(max(0, math.floor(min(a[0], b[0], c[0])) - 1)), int(min(size - 1, math.ceil(max(a[0], b[0], c[0])) + 1))
+        y0, y1 = int(max(0, math.floor(min(a[1], b[1], c[1])) - 1)), int(min(size - 1, math.ceil(max(a[1], b[1], c[1])) + 1))
+        if x1 < x0 or y1 < y0:
+            continue
+        xs, ys = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(d) < 1e-12:
+            continue
+        w0 = ((b[1] - c[1]) * (xs - c[0]) + (c[0] - b[0]) * (ys - c[1])) / d
+        w1 = ((c[1] - a[1]) * (xs - c[0]) + (a[0] - c[0]) * (ys - c[1])) / d
+        w2 = 1 - w0 - w1
+        # a little past the edges, so the seams bleed and no gap shows at mip levels
+        inside = (w0 >= -0.04) & (w1 >= -0.04) & (w2 >= -0.04)
+        if not inside.any():
+            continue
+        w0, w1, w2 = w0[inside], w1[inside], w2[inside]
+        pts = w0[:, None] * P[va] + w1[:, None] * P[vb] + w2[:, None] * P[vc]
+        nrm = w0[:, None] * N[va] + w1[:, None] * N[vb] + w2[:, None] * N[vc]
+        nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-9
+        # each texel's own corner: the triangle's corner it is nearest (so a region's edge follows the mesh, not
+        # the triangles' first corners)
+        near = np.argmax(np.stack([w0, w1, w2], axis=1), axis=1)
+        corners = np.array([va, vb, vc])[near]
+        col = np.zeros((len(pts), 4), dtype=np.float32)
+        for cv in np.unique(corners):
+            sel = corners == cv
+            col[sel] = colour_fn(pts[sel], nrm[sel], (cv, cv, cv))
+        px = xs[inside].astype(int)
+        py = (size - 1 - ys[inside]).astype(int)
+        img[py, px] = col
+    return img
+
+
+def text_decal(text, font_path, w_px, h_px, bold=True):
+    im = Image.new("L", (w_px, h_px), 0)
+    dr = ImageDraw.Draw(im)
+    size = h_px
+    while size > 6:
+        f = ImageFont.truetype(font_path, size)
+        bb = dr.textbbox((0, 0), text, font=f)
+        if bb[2] - bb[0] <= w_px * 0.96 and bb[3] - bb[1] <= h_px * 0.9:
+            break
+        size -= 2
+    bb = dr.textbbox((0, 0), text, font=f)
+    dr.text(((w_px - (bb[2] - bb[0])) / 2 - bb[0], (h_px - (bb[3] - bb[1])) / 2 - bb[1]), text, fill=255, font=f)
+    return np.asarray(im, dtype=np.float32) / 255.0
+
+
+def sample_decal(dec, u, v):
+    """Decal value at (u, v) in 0..1 (outside: 0)"""
+    h, w = dec.shape
+    ok = (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
+    out = np.zeros(u.shape, dtype=np.float32)
+    out[ok] = dec[(v[ok] * h).astype(int), (u[ok] * w).astype(int)]
+    return out
+
+
+def main():
+    import bpy
+
+    V0, VT, faces = load_obj(os.path.join(MH, "3dobjs", "base.obj"))
+    skel = json.load(open(os.path.join(MH, "rigs", "default.mhskel")))
+    weights = json.load(open(os.path.join(MH, "rigs", "default_weights.mhw")))["weights"]
+    font = next(p for p in ["/usr/share/fonts/opentype/inter/Inter-ExtraBoldItalic.otf", "/usr/share/fonts/opentype/inter/InterDisplay-BlackItalic.otf", "/usr/share/fonts/opentype/inter/InterDisplay-MediumItalic.otf"] if os.path.exists(p))
+
+    people = [
+        # name, targets (male young, a little more muscle than average, the ethnic mix), clothes
+        ("crew-a", {"universal-male-young-averagemuscle-averageweight.target": 0.55, "universal-male-young-maxmuscle-averageweight.target": 0.45, "african-male-young.target": 0.7, "caucasian-male-young.target": 0.3, "height/male-young-averagemuscle-averageweight-maxheight.target": 0.25}, "suit"),
+        ("crew-b", {"universal-male-young-averagemuscle-averageweight.target": 0.7, "universal-male-young-averagemuscle-maxweight.target": 0.3, "caucasian-male-young.target": 0.6, "asian-male-young.target": 0.4}, "suit"),
+        ("mech-a", {"universal-male-young-averagemuscle-averageweight.target": 0.6, "universal-male-young-maxmuscle-averageweight.target": 0.4, "caucasian-male-young.target": 0.5, "african-male-young.target": 0.5, "height/male-young-averagemuscle-averageweight-maxheight.target": 0.1}, "overalls"),
+        ("staff-m", {"universal-male-young-averagemuscle-averageweight.target": 1.0, "african-male-young.target": 1.0, "height/male-young-averagemuscle-averageweight-maxheight.target": 0.15}, "shirt"),
+        ("staff-f", {"universal-female-young-averagemuscle-averageweight.target": 1.0, "african-female-young.target": 0.6, "caucasian-female-young.target": 0.4}, "shirt"),
+    ]
+    only = os.environ.get("ONLY")
+    for name, mix, clothes in people:
+        if only and name not in only.split(","):
+            continue
+        build(bpy, name, shaped(V0, {k: v for k, v in mix.items()}), VT, faces, skel, weights, clothes, font)
+
+
+def build(bpy, name, Vraw, VT, faces, skel, weights, clothes, font):
+    print("building", name)
+    V = Vraw * SCALE
+    # feet on the ground: the model's origin is between its feet
+    V = V - np.array([0.0, V[:, 1].min(), 0.0])
+    # The body's faces only (not MakeHuman's helper geometry), triangulated; its vertices kept in their indices
+    body = [(vs, ts) for g, vs, ts in faces if g == "body"]
+    used = sorted({i for vs, _ in body for i in vs})
+    remap = {old: new for new, old in enumerate(used)}
+    P = V[used]
+    tris_v, tris_uv = [], []
+    for vs, ts in body:
+        for k in range(1, len(vs) - 1):
+            tris_v.append((remap[vs[0]], remap[vs[k]], remap[vs[k + 1]]))
+            tris_uv.append((ts[0], ts[k], ts[k + 1]))
+    tris_v = np.array(tris_v)
+    tris_uv = np.array(tris_uv)
+    # vertex normals
+    N = np.zeros_like(P)
+    fn = np.cross(P[tris_v[:, 1]] - P[tris_v[:, 0]], P[tris_v[:, 2]] - P[tris_v[:, 0]])
+    for k in range(3):
+        np.add.at(N, tris_v[:, k], fn)
+    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-9
+
+    # Joints from their vertices; each vertex's strongest bone, for what it is (hand, foot, head, ...)
+    def joint(jn):
+        return V[skel["joints"][jn]].mean(axis=0)
+
+    bones = skel["bones"]
+    strongest = np.full(len(P), "", dtype=object)
+    best = np.zeros(len(P))
+    for bone, lst in weights.items():
+        for vi, w in lst:
+            if vi in remap and w > best[remap[vi]]:
+                best[remap[vi]] = w
+                strongest[remap[vi]] = bone
+    region = np.array([regionof(b) for b in strongest])
+    nbrs = neighbours(len(P), tris_v)
+    if clothes in ("suit", "shirt", "overalls"):
+        # boots and shoes: the toes smoothed away into one rounded shape, a little proud of the foot
+        h0 = P[:, 1]
+        foot = (region == "foot") | ((region == "shin") & (h0 < 0.11))
+        P = relax(P, nbrs, foot, iterations=14)
+        N = normals(P, tris_v)
+        P[foot] += N[foot] * 0.011
+        N = normals(P, tris_v)
+
+    hipY = joint("pelvis.L____head")[1] if "pelvis.L____head" in skel["joints"] else P[:, 1].max() * 0.53
+    chestZ = P[:, 2]
+    eyeY = (joint("eye.L____head")[1] + joint("eye.R____head")[1]) / 2
+    eyeX = abs(joint("eye.L____head")[0])
+    tex = paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY, eyeX)
+    # skin is where the three masks add to nothing (an opaque texture: a browser premultiplies a transparent one's colour away)
+    Image.fromarray((np.clip(tex[:, :, :3], 0, 1) * 255).astype(np.uint8), "RGB").save(os.path.join(OUT, f"{name}-mask.png"))
+
+    # ── Blender: mesh, armature, weights, decimation, helmet, export ──
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    me = bpy.data.meshes.new(name)
+    # three.js and glTF are +Y up; Blender is +Z up: (x, y, z) -> (x, -z, y) in, the exporter converts back
+    PB = np.stack([P[:, 0], -P[:, 2], P[:, 1]], axis=1)
+    me.from_pydata(PB.tolist(), [], tris_v.tolist())
+    me.update()
+    uvl = me.uv_layers.new(name="UVMap")
+    loops_uv = VT[tris_uv.reshape(-1)]
+    uvl.data.foreach_set("uv", loops_uv.reshape(-1))
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    for poly in me.polygons:
+        poly.use_smooth = True
+
+    arm = bpy.data.armatures.new(name + "-skel")
+    rig = bpy.data.objects.new(name + "-rig", arm)
+    bpy.context.scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    toB = lambda p: (p[0], -p[2], p[1])
+    for bn, bd in bones.items():
+        eb = arm.edit_bones.new(bn)
+        eb.head = toB(joint(bd["head"]))
+        eb.tail = toB(joint(bd["tail"]))
+        if (np.array(eb.tail) - np.array(eb.head)).dot(np.array(eb.tail) - np.array(eb.head)) < 1e-8:
+            eb.tail = (eb.head[0], eb.head[1], eb.head[2] + 0.01)
+        pl = bd.get("rotation_plane")
+        if pl and pl in skel["planes"]:
+            a, b, c = (np.array(toB(joint(j))) for j in skel["planes"][pl])
+            n = np.cross(b - a, c - b)
+            if np.linalg.norm(n) > 1e-9:
+                eb.align_roll(tuple(n / np.linalg.norm(n)))
+    for bn, bd in bones.items():
+        if bd["parent"]:
+            arm.edit_bones[bn].parent = arm.edit_bones[bd["parent"]]
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    for bone, lst in weights.items():
+        vg = ob.vertex_groups.new(name=bone)
+        for vi, w in lst:
+            if vi in remap:
+                vg.add([remap[vi]], w, "REPLACE")
+    ob.parent = rig
+    mod = ob.modifiers.new("Armature", "ARMATURE")
+    mod.object = rig
+
+    # Decimate for the game, weights and UVs carried
+    bpy.context.view_layer.objects.active = ob
+    dec = ob.modifiers.new("Decimate", "DECIMATE")
+    dec.ratio = 0.34
+    dec.use_collapse_triangulate = True
+    ob.modifiers.move(1, 0)
+    bpy.ops.object.modifier_apply(modifier="Decimate")
+
+    # The material: the mask texture (the game colours it per team), a fabric's roughness
+    mat = bpy.data.materials.new(name + "-clothes")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    img = bpy.data.images.load(os.path.join(OUT, f"{name}-mask.png"))
+    tn = nt.nodes.new("ShaderNodeTexImage")
+    tn.image = img
+    nt.links.new(tn.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.72
+    ob.data.materials.append(mat)
+
+    if clothes in ("shirt", "overalls"):
+        eyes(bpy, rig, Vraw * SCALE - np.array([0.0, (Vraw * SCALE)[:, 1].min(), 0.0]), faces, joint)
+    if clothes == "suit":
+        helmet_from_head(bpy, rig, ob, P, tris_v, VT, tris_uv, region, nbrs, remap, weights, joint)
+
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.export_scene.gltf(
+        filepath=os.path.join(OUT, f"{name}.glb"),
+        export_format="GLB",
+        use_selection=True,
+        export_skins=True,
+        export_animations=False,
+        export_yup=True,
+        export_image_format="WEBP" if hasattr(bpy.types, "Image") else "AUTO",
+    )
+    tri = sum(len(p.vertices) - 2 for p in ob.data.polygons)
+    print(name, "triangles", tri, "bones", len(bones))
+
+
+def helmet(bpy, rig, arm, joint, toB):
+    """A full-face helmet on the head bone: the shell (the team's colour, a material named for the game) and the visor"""
+    head = np.array(toB(joint("head____head")))
+    tail = np.array(toB(joint("head____tail")))
+    c = head + (tail - head) * 0.55
+    up = (tail - head) / (np.linalg.norm(tail - head) + 1e-9)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=40, ring_count=24, radius=0.135, location=tuple(c))
+    shell = bpy.context.active_object
+    shell.name = "helmet"
+    shell.scale = (0.98, 1.16, 1.06)  # deeper front to back (Blender's -Y is the model's front... +Z here is up)
+    bpy.ops.object.transform_apply(scale=True)
+    bpy.ops.object.shade_smooth()
+    m = bpy.data.materials.new("helmet")
+    m.use_nodes = True
+    m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.18
+    m.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = 0.1
+    shell.data.materials.append(m)
+    # the visor: a band of a slightly larger sphere across the face (the model faces +Z, Blender's -Y)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=40, ring_count=24, radius=0.1385, location=tuple(c))
+    vis = bpy.context.active_object
+    vis.name = "visor"
+    vis.scale = (0.98, 1.16, 1.06)
+    bpy.ops.object.transform_apply(scale=True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    import bmesh
+
+    bm = bmesh.from_edit_mesh(vis.data)
+    kill = []
+    for v in bm.verts:
+        d = v.co - __import__("mathutils").Vector(tuple(c))
+        # keep the front band: facing forward (-Y in Blender), between the brow and the mouth
+        fwd = -d.y / (d.length + 1e-9)
+        h = d.z
+        if not (fwd > 0.55 and -0.035 < h < 0.045):
+            kill.append(v)
+    bmesh.ops.delete(bm, geom=kill, context="VERTS")
+    bmesh.update_edit_mesh(vis.data)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.shade_smooth()
+    mv = bpy.data.materials.new("visor")
+    mv.use_nodes = True
+    b = mv.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (0.01, 0.012, 0.016, 1)
+    b.inputs["Roughness"].default_value = 0.04
+    b.inputs["Metallic"].default_value = 0.9
+    vis.data.materials.append(mv)
+    for o in (shell, vis):
+        mw = o.matrix_world.copy()
+        o.parent = rig
+        o.parent_type = "BONE"
+        o.parent_bone = "head"
+        o.matrix_world = mw
+
+
+def eyes(bpy, rig, V, faces, joint):
+    """The eyes: MakeHuman's eyeball helpers, a white with a dark iris toward the front, rigid on their eye bones"""
+    import bmesh
+    for side, grp, bone in (("L", "helper-l-eye", "eye.L"), ("R", "helper-r-eye", "eye.R")):
+        fs = [vs for g, vs, ts in faces if g == grp]
+        used = sorted({i for vs in fs for i in vs})
+        loc = {v: k for k, v in enumerate(used)}
+        P = V[used]
+        tris = [(loc[vs[0]], loc[vs[k]], loc[vs[k + 1]]) for vs in fs for k in range(1, len(vs) - 1)]
+        me = bpy.data.meshes.new("eye" + side)
+        me.from_pydata(np.stack([P[:, 0], -P[:, 2], P[:, 1]], axis=1).tolist(), [], tris)
+        me.update()
+        c = P.mean(axis=0)
+        white = bpy.data.materials.new("eye-white")
+        white.use_nodes = True
+        white.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.82, 0.8, 0.77, 1)
+        white.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.15
+        iris = bpy.data.materials.new("eye-iris")
+        iris.use_nodes = True
+        iris.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.03, 0.018, 0.01, 1)
+        iris.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.08
+        me.materials.append(white)
+        me.materials.append(iris)
+        r = np.linalg.norm(P - c, axis=1).max()
+        for poly in me.polygons:
+            f = np.array(poly.center)
+            fwd = -(f[1] - (-c[2])) / (r + 1e-9)
+            poly.material_index = 1 if fwd > 0.72 else 0
+            poly.use_smooth = True
+        ob = bpy.data.objects.new("eye" + side, me)
+        bpy.context.scene.collection.objects.link(ob)
+        vg = ob.vertex_groups.new(name=bone)
+        vg.add(list(range(len(me.vertices))), 1.0, "REPLACE")
+        ob.parent = rig
+        a = ob.modifiers.new("Armature", "ARMATURE")
+        a.object = rig
+
+
+def neighbours(n, tris):
+    nb = [set() for _ in range(n)]
+    for a, b, c in tris:
+        nb[a].update((b, c))
+        nb[b].update((a, c))
+        nb[c].update((a, b))
+    return [np.array(sorted(x), dtype=int) for x in nb]
+
+
+def relax(P, nbrs, mask, iterations=10, k=0.6):
+    """Laplacian smoothing of the masked vertices (the rest hold still)"""
+    P = P.copy()
+    idx = np.nonzero(mask)[0]
+    for _ in range(iterations):
+        avg = np.array([P[nbrs[i]].mean(axis=0) if len(nbrs[i]) else P[i] for i in idx])
+        P[idx] += (avg - P[idx]) * k
+    return P
+
+
+def normals(P, tris_v):
+    N = np.zeros_like(P)
+    fn = np.cross(P[tris_v[:, 1]] - P[tris_v[:, 0]], P[tris_v[:, 2]] - P[tris_v[:, 0]])
+    for k in range(3):
+        np.add.at(N, tris_v[:, k], fn)
+    return N / (np.linalg.norm(N, axis=1, keepdims=True) + 1e-9)
+
+
+def helmet_from_head(bpy, rig, body, P, tris_v, VT, tris_uv, region, nbrs, remap, weights, joint):
+    """
+    A full-face helmet sized on the person's own head: the convex hull of the head and upper neck, smoothed by
+    subdivision and grown 2.5 cm, a shell with the visor the band of it across the eyes, rigid on the head bone
+    """
+    from scipy.spatial import ConvexHull
+    import mathutils
+
+    head = (region == "head") | ((region == "neck") & (P[:, 1] > joint("neck02____head")[1]))
+    pts = P[head]
+    hull = ConvexHull(pts)
+    used = np.unique(hull.simplices)
+    loc = {v: i for i, v in enumerate(used)}
+    H = pts[used]
+    T = np.vectorize(loc.get)(hull.simplices)
+    # outward winding
+    c = H.mean(axis=0)
+    fc = (H[T[:, 0]] + H[T[:, 1]] + H[T[:, 2]]) / 3
+    fn = np.cross(H[T[:, 1]] - H[T[:, 0]], H[T[:, 2]] - H[T[:, 0]])
+    flip = (fn * (fc - c)).sum(axis=1) < 0
+    T[flip] = T[flip][:, ::-1]
+    me = bpy.data.meshes.new("helmet")
+    HB = np.stack([H[:, 0], -H[:, 2], H[:, 1]], axis=1)
+    me.from_pydata(HB.tolist(), [], T.tolist())
+    me.update()
+    ob = bpy.data.objects.new("helmet", me)
+    bpy.context.scene.collection.objects.link(ob)
+    bpy.context.view_layer.objects.active = ob
+    # remesh into an even surface, round it, then grow it off the head
+    rm = ob.modifiers.new("Remesh", "REMESH")
+    rm.mode = "SMOOTH"
+    rm.octree_depth = 6
+    sm = ob.modifiers.new("Smooth", "SMOOTH")
+    sm.iterations = 8
+    sm.factor = 0.8
+    for m in ("Remesh", "Smooth"):
+        bpy.ops.object.modifier_apply(modifier=m)
+    sol = ob.modifiers.new("Grow", "DISPLACE")
+    sol.strength = 0.025
+    sol.direction = "NORMAL"
+    bpy.ops.object.modifier_apply(modifier="Grow")
+    shell = bpy.data.materials.new("helmet")
+    shell.use_nodes = True
+    shell.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.15
+    vis = bpy.data.materials.new("visor")
+    vis.use_nodes = True
+    vb = vis.node_tree.nodes["Principled BSDF"]
+    vb.inputs["Base Color"].default_value = (0.012, 0.014, 0.02, 1)
+    vb.inputs["Roughness"].default_value = 0.03
+    vb.inputs["Metallic"].default_value = 0.9
+    me.materials.append(shell)
+    for poly in me.polygons:
+        poly.use_smooth = True
+    # the visor: the shell's band across the eyes, lifted 4 mm off it, its own smooth piece (cut from the dense
+    # surface, so its edge is clean)
+    import bmesh
+    eye = (joint("eye.L____head") + joint("eye.R____head")) / 2
+    ctr = np.array([v.co[:] for v in me.vertices]).mean(axis=0)
+    vme = me.copy()
+    vme.materials.clear()
+    vme.materials.append(vis)
+    bm = bmesh.new()
+    bm.from_mesh(vme)
+    bm.normal_update()
+    kill = []
+    for f in bm.faces:
+        c = np.array(f.calc_center_median())
+        d = c - ctr
+        fwd = -d[1] / (np.linalg.norm(d) + 1e-9)
+        w = abs(d[0]) / (np.linalg.norm(d) + 1e-9)
+        if not (fwd > 0.32 and eye[1] - 0.026 - 0.012 * w < c[2] < eye[1] + 0.03 - 0.01 * w):
+            kill.append(f)
+    bmesh.ops.delete(bm, geom=kill, context="FACES")
+    for v in bm.verts:
+        v.co += v.normal * 0.004
+    bm.to_mesh(vme)
+    bm.free()
+    vob = bpy.data.objects.new("visor", vme)
+    bpy.context.scene.collection.objects.link(vob)
+    # a game's budget: the shell about 2,500 triangles, the visor its own few hundred
+    for o, r in ((ob, 0.1), (vob, 0.35)):
+        bpy.context.view_layer.objects.active = o
+        dec = o.modifiers.new("Decimate", "DECIMATE")
+        dec.ratio = r
+        bpy.ops.object.modifier_apply(modifier="Decimate")
+        vg = o.vertex_groups.new(name="head")
+        vg.add(list(range(len(o.data.vertices))), 1.0, "REPLACE")
+        o.parent = rig
+        a = o.modifiers.new("Armature", "ARMATURE")
+        a.object = rig
+    print("helmet triangles", sum(len(p.vertices) - 2 for p in me.polygons))
+
+
+def regionof(bone):
+    if not bone:
+        return "torso"
+    b = bone
+    if b.startswith(("finger", "metacarpal", "wrist")):
+        return "hand"
+    if b.startswith(("toe", "foot")):
+        return "foot"
+    if b.startswith(("head", "jaw", "eye", "levator", "oculi", "orbicularis", "oris", "risorius", "temporalis", "tongue", "special", "nose", "cheek")):
+        return "head"
+    if b.startswith("neck"):
+        return "neck"
+    if b.startswith("lowerleg"):
+        return "shin"
+    if b.startswith("upperleg"):
+        return "thigh"
+    if b.startswith("lowerarm"):
+        return "forearm"
+    if b.startswith(("upperarm", "shoulder", "clavicle")):
+        return "upperarm"
+    return "torso"
+
+
+def paint(P, N, tris_v, tris_uv, VT, region, clothes, font, name, eyeY=1.6, eyeX=0.03):
+    """The clothes' masks in UV space: R the team's colour, G dark trim, B white; for skin, a separate colour (A = 1)"""
+    H = P[:, 1].max() - P[:, 1].min()
+    y0 = P[:, 1].min()
+    halfw = np.abs(P[:, 0]).max()
+    word = text_decal("OVERLINE", font, 1024, 200)
+    num = text_decal("01", font, 400, 300)
+    rng = np.random.default_rng(len(name))
+
+    def colour(pts, nrm, tri):
+        va, vb, vc = tri
+        reg = region[va]
+        n = len(pts)
+        out = np.zeros((n, 4), dtype=np.float32)
+        x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
+        h = (y - y0) / H  # 0 at the feet, 1 at the top of the head
+        team = np.ones(n, np.float32)
+        dark = np.zeros(n, np.float32)
+        white = np.zeros(n, np.float32)
+        if clothes in ("suit", "overalls"):
+            if clothes == "overalls" and reg == "head":
+                # the mechanic's own face: skin, hair cropped short, brows
+                hair = ((y > eyeY + 0.045) & ((nrm[:, 2] < 0.55) | (y > eyeY + 0.075))) | ((nrm[:, 2] < -0.2) & (y > eyeY - 0.03))
+                brow = (np.abs(np.abs(x) - eyeX - 0.003) < 0.019 - np.abs(np.abs(x) - eyeX) * 0.25) & (y > eyeY + 0.018) & (y < eyeY + 0.0235 - np.abs(np.abs(x) - eyeX) * 0.12) & (nrm[:, 2] > 0.55)
+                out[:, 1] = np.where(hair, 0.9, np.where(brow, 0.75, 0.0))
+                return out
+            if reg in ("hand", "head", "neck"):
+                team[:] = 0
+                dark[:] = 1  # gloves, the balaclava under the helmet
+            elif reg == "foot" or h.mean() < 0.07:
+                team[:] = 0
+                dark[:] = 1  # boots
+            else:
+                # dark side panels down the torso and the outside of the legs; dark shoulders; a belt
+                side = np.abs(nrm[:, 0]) > 0.72
+                torso = reg == "torso"
+                leg = reg in ("thigh", "shin")
+                pan = side & (torso | leg)
+                shoulder = (h > 0.79) & (reg in ("torso", "upperarm"))
+                belt = (h > 0.555) & (h < 0.585) & torso
+                dk = pan | shoulder | belt
+                dark[dk] = 1
+                team[dk] = 0
+                # reflective stripes: round the forearm and the shin
+                if reg == "forearm":
+                    st = np.abs(nrm[:, 1]) < 2
+                    band = (h > 0.555) & (h < 0.575)
+                    white[band] = 1
+                    team[band] = 0
+                    dark[band] = 0
+                if reg == "shin":
+                    band = (h > 0.2) & (h < 0.22)
+                    white[band] = 1
+                    team[band] = 0
+                    dark[band] = 0
+                # the wordmark across the chest (front) and the shoulders (back); the number low on the back
+                if torso:
+                    front = nrm[:, 2] > 0.3
+                    u = (x + 0.11) / 0.22
+                    v = 1 - (h - 0.705) / 0.045
+                    d = sample_decal(word, u, v) * front
+                    back = nrm[:, 2] < -0.3
+                    u2 = (-x + 0.15) / 0.3
+                    v2 = 1 - (h - 0.735) / 0.055
+                    d2 = sample_decal(word, u2, v2) * back
+                    u3 = (-x + 0.08) / 0.16
+                    v3 = 1 - (h - 0.62) / 0.09
+                    d3 = sample_decal(num, u3, v3) * back
+                    dd = np.maximum(np.maximum(d, d2), d3)
+                    white = np.maximum(white, dd)
+                    team *= 1 - dd
+                    dark *= 1 - dd
+            out[:, 0], out[:, 1], out[:, 2] = team, dark, white
+        else:
+            # Garage staff: a team shirt (team colour, dark shoulders, the wordmark), dark trousers, shoes, skin. The
+            # garment edges are cut by smooth rules on each texel's own position (the sleeve's end by its distance out
+            # from the body, the hem and collar by height), not by triangle, so they run clean
+            ax = np.abs(x)
+            sleeve_end = 0.255
+            collar = (y > eyeY - 0.19) & (ax < 0.075 + (y - (eyeY - 0.19)) * 0.0) & (nrm[:, 2] > -0.2)
+            if reg in ("torso", "upperarm", "forearm", "neck"):
+                skin_t = (ax > sleeve_end) | (y > eyeY - 0.175) | collar & (y > eyeY - 0.205)
+                hem = y < (eyeY - 0.62)
+                team[:] = 1
+                dark[:] = 0
+                shoulder = (y > eyeY - 0.255) & (ax > 0.06)
+                dark[shoulder] = 1
+                team[shoulder] = 0
+                front = nrm[:, 2] > 0.3
+                u = (x - 0.025) / 0.11
+                v = 1 - (y - (eyeY - 0.36)) / 0.028
+                d = sample_decal(word, u, v) * front * (reg == "torso")
+                white = np.maximum(white, d)
+                team *= 1 - d
+                dark *= 1 - d
+                team[hem] = 0
+                dark[hem] = 1
+                white[hem] = 0
+                for arr in (team, dark, white):
+                    arr[skin_t] = 0
+                out[:, 0], out[:, 1], out[:, 2] = team, dark, white
+                return out
+            if reg in ("head", "neck") or reg == "hand" or (reg == "forearm"):
+                # skin (all masks empty); the hair cropped short over the scalp, the brows above the eyes
+                if reg == "head":
+                    hair = ((y > eyeY + 0.045) & ((nrm[:, 2] < 0.55) | (y > eyeY + 0.075))) | ((nrm[:, 2] < -0.2) & (y > eyeY - 0.03))
+                    brow = (np.abs(np.abs(x) - eyeX - 0.003) < 0.019 - np.abs(np.abs(x) - eyeX) * 0.25) & (y > eyeY + 0.018) & (y < eyeY + 0.0235 - np.abs(np.abs(x) - eyeX) * 0.12) & (nrm[:, 2] > 0.55)
+                    out[:, 1] = np.where(hair, 0.9, np.where(brow, 0.75, 0.0))
+            elif reg == "foot" or h.mean() < 0.06:
+                dark[:] = 1
+                team[:] = 0
+                out[:, 0], out[:, 1], out[:, 2] = team, dark, white
+            elif reg in ("thigh", "shin") or (reg == "torso" and h.mean() < 0.53):
+                dark[:] = 1
+                team[:] = 0
+                out[:, 0], out[:, 1], out[:, 2] = team, dark, white
+            else:
+                # short sleeves end at the upper arm's lower half
+                if reg == "upperarm" and h.mean() < 0.69:
+                    out[:, 3] = 1
+                else:
+                    shoulder = (h > 0.8) & (reg in ("torso", "upperarm"))
+                    dark[shoulder] = 1
+                    team[shoulder] = 0
+                    if reg == "torso":
+                        front = nrm[:, 2] > 0.3
+                        u = (x - 0.02) / 0.12
+                        v = 1 - (h - 0.73) / 0.03
+                        d = sample_decal(word, u, v) * front
+                        white = np.maximum(white, d)
+                        team *= 1 - d
+                    out[:, 0], out[:, 1], out[:, 2] = team, dark, white
+        return out
+
+    img = rasterise(VT, tris_uv, tris_v, P, N, colour, TEX)
+    return dilate(img)
+
+
+def dilate(img, rounds=12):
+    """Bleeds each UV island's colours outward into the empty texels round it, so filtering and mipmaps at the
+    islands' edges never pick up a neighbour's colour (a coloured line along every seam)"""
+    filled = img[:, :, :3].sum(axis=2) + img[:, :, 3] > 0
+    out = img.copy()
+    for _ in range(rounds):
+        acc = np.zeros_like(out)
+        cnt = np.zeros(filled.shape, np.float32)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            sh = np.roll(np.roll(out, dy, 0), dx, 1)
+            f = np.roll(np.roll(filled, dy, 0), dx, 1)
+            acc[f] += sh[f]
+            cnt[f] += 1
+        grow = (~filled) & (cnt > 0)
+        out[grow] = acc[grow] / cnt[grow][:, None]
+        filled = filled | grow
+    return out
+
+
+if __name__ == "__main__":
+    main()

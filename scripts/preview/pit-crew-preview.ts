@@ -58,12 +58,13 @@ const VIEWS: Record<string, [number[], number[]]> = {
   overhead: [[2.5, 7.5, -3], [0, 0, 0.3]],
   front: [[-1.2, 1.4, 7.5], [0, 0.6, 0]],
 };
-(window as unknown as { __shot: unknown }).__shot = (t: number, view: string, compound = "medium") => {
+(window as unknown as { __shot: unknown }).__shot = async (t: number, view: string, compound = "medium") => {
   const [from, at] = VIEWS[view] ?? VIEWS.wide;
   camera.position.set(from[0], from[1], from[2]);
   camera.lookAt(at[0], at[1], at[2]);
   // a run-up of frames so the poses have eased to where they are at `t`
   for (let i = 0; i < 40; i++) {
+    if (i === 0) for (let w = 0; w < 30; w++) { crews.update([{ key: "A", box, state: "boxing", plan: null, elapsedS: 0, colour: "#e0213a", compound, garageSide: 1 }], 1 / 60); await new Promise((r) => setTimeout(r, 100)); }
     const tt = t - (40 - i) / 60;
     crews.update([{ key: "A", box, state: tt < 0 ? "boxing" : "service", plan: tt < 0 ? null : plan, elapsedS: Math.max(0, tt), colour: "#e0213a", compound, garageSide: 1 }], 1 / 60);
   }

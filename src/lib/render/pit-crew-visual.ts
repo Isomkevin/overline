@@ -20,6 +20,7 @@ import * as THREE from "three";
 import type { PitBox } from "@/lib/sim/pit/pit-lane";
 import type { ServicePlan } from "@/lib/sim/pit/pit-crew";
 import type { PitState } from "@/lib/sim/pit/pit-machine";
+import { loadCrewModels, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import { addTyre, compoundColour, copyPose, createCrewMeshes, easePose, groundedHipH, mixPose, poseFigure, STAND, type FigureLook, type Hands, type Pose } from "./pit-crew-rig";
 
 export interface PitCrewEntry {
@@ -64,7 +65,7 @@ const k = (p: Partial<Pose>): Pose => {
   q.hipH = groundedHipH(q);
   return q;
 };
-const POSES = {
+export const POSES = {
   stand: k({}),
   ready: k({ lHip: 0.75, lKnee: 1.2, rHip: 0.55, rKnee: 1.15, lean: 0.42, nod: -0.25, lArm: 0.75, rArm: 0.75, lElbow: 0.65, rElbow: 0.65, lOut: 0.18, rOut: 0.18 }),
   gunKneel: k({ lHip: 1.45, lKnee: 1.55, rHip: -0.2, rKnee: 1.75, lean: 0.32, nod: 0.25, lArm: 1.05, rArm: 1.15, lElbow: 0.5, rElbow: 0.35, lOut: -0.05, rOut: 0.1 }),
@@ -85,6 +86,8 @@ interface Person {
   corner: number;
   side: 1 | -1;
   pose: Pose;
+  /** The pose its job calls for now (`pose` eases toward it) */
+  want: Pose;
   /** Where it stands and faces (box frame), eased */
   x: number;
   z: number;
@@ -94,6 +97,9 @@ interface Person {
 }
 
 interface Crew {
+  /** Its people as skinned models (crew-people.ts), once they are loaded and made; the team they are dressed for */
+  bodies: { object: THREE.Object3D; rig: PersonRig }[] | null;
+  dressed: string;
   key: string | null;
   entry: PitCrewEntry | null;
   clockS: number;
@@ -118,7 +124,7 @@ const angleLerp = (a: number, b: number, t: number) => {
 function newCrew(): Crew {
   const people: Person[] = [];
   const add = (job: Job, corner = 0, side: 1 | -1 = 1) =>
-    people.push({ job, corner, side, pose: copyPose(POSES.stand), x: 0, z: 0, face: 0, stride: 0, placed: false });
+    people.push({ job, corner, side, pose: copyPose(POSES.stand), want: POSES.stand, x: 0, z: 0, face: 0, stride: 0, placed: false });
   for (let c = 0; c < 4; c++) {
     const side = (HUB_X[c] > 0 ? 1 : -1) as 1 | -1;
     add("gunner", c, side);
@@ -131,6 +137,8 @@ function newCrew(): Crew {
   add("stabiliser", 0, -1);
   add("release");
   return {
+    bodies: null,
+    dressed: "",
     key: null,
     entry: null,
     clockS: 0,
@@ -156,6 +164,32 @@ export function createPitCrewVisual(): PitCrewVisual {
   const RED = new THREE.Color(0xff2a2a);
   const GREEN = new THREE.Color(0x22ff66);
   const target = copyPose(POSES.stand);
+  // The people as skinned models (the home-made figures stand in until they are loaded, or if they cannot be)
+  let models: THREE.Object3D[] | null = null;
+  loadCrewModels()
+    .then((m) => (models = m))
+    .catch(() => (models = null));
+  const making = new Set<Crew>();
+  const makeBodies = (crew: Crew) => {
+    if (!models || making.has(crew) || crew.bodies) return;
+    making.add(crew);
+    const ms = models;
+    Promise.all(crew.people.map((_, i) => makePerson(ms[i % ms.length]))).then((bodies) => {
+      for (const b of bodies) {
+        b.object.visible = false;
+        group.add(b.object);
+      }
+      crew.bodies = bodies;
+      crew.dressed = "";
+    });
+  };
+  /** How tightly a person's hands grip for their job now */
+  const gripOf = (pose: Pose) =>
+    pose === POSES.gunKneel || pose === POSES.carry || pose === POSES.offer || pose === POSES.pull || pose === POSES.jackDown || pose === POSES.jackReady
+      ? 1
+      : pose === POSES.stabilise
+        ? 0.6
+        : 0.25;
 
   /** The box's frame to world: local (x across, z along the nose), height y */
   const toWorld = (box: PitBox, lx: number, lz: number, ly: number, out: THREE.Vector3) => {
@@ -281,6 +315,7 @@ export function createPitCrewVisual(): PitCrewVisual {
       target.hipH = groundedHipH(target) - Math.abs(s) * 0.02;
     }
     easePose(p.pose, target, dt, 11);
+    p.want = pose;
   };
 
   /** The crew's kit at `t`: guns, tyres, jacks, the release light */
@@ -385,15 +420,28 @@ export function createPitCrewVisual(): PitCrewVisual {
         free.look.helmet.copy(free.look.suit).multiplyScalar(0.85);
       }
       meshes.begin();
+      for (const c of crews) if (c.bodies && (!c.key || !c.entry)) for (const b of c.bodies) b.object.visible = false;
       for (const c of crews) {
         if (!c.key || !c.entry) continue;
         compoundColour(c.entry.compound, c.band);
         const t = c.entry.plan ? c.clockS : -1;
-        for (const p of c.people) {
-          place(c, p, t, dt);
-          toWorld(c.entry.box, p.x, p.z, 0, pos);
-          poseFigure(meshes, pos, c.entry.box.yawRad + p.face, p.pose, c.look, hands);
+        makeBodies(c);
+        const bodies = c.bodies;
+        if (bodies && c.dressed !== c.entry.colour) {
+          for (const b of bodies) teamClothes(b.object, c.entry.colour);
+          c.dressed = c.entry.colour;
         }
+        c.people.forEach((p, i) => {
+          place(c, p, t, dt);
+          toWorld(c.entry!.box, p.x, p.z, 0, pos);
+          const body = bodies?.[i];
+          if (body) {
+            body.object.visible = true;
+            body.object.position.copy(pos);
+            body.object.rotation.set(0, c.entry!.box.yawRad + p.face, 0);
+            body.rig.apply(p.pose, gripOf(p.want));
+          } else poseFigure(meshes, pos, c.entry!.box.yawRad + p.face, p.pose, c.look, hands);
+        });
         drawKit(c, t);
       }
       meshes.end();

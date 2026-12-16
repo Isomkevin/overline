@@ -2663,7 +2663,7 @@ export class DriveSession {
         pitCamFrom.y = box.y + 3.4;
         pitCamAt.set(carAt.x, carAt.y + 0.5, carAt.z);
       } else if (st === "boxing") {
-        at(-g * 1.4, 12, 2.6, pitCamFrom);
+        at(g * 2.4, 10, 2.0, pitCamFrom);
         pitCamAt.set(carAt.x, carAt.y + 0.5, carAt.z);
       } else if (st === "service" && into < 0.32) {
         shot = "wheel";
@@ -2671,14 +2671,14 @@ export class DriveSession {
         at(-g * 0.75, 1.86, 0.38, pitCamAt);
       } else if (st === "service" && into < 0.7) {
         shot = "gantry";
-        at(g * 5.2, -8.5, 9.5, pitCamFrom);
+        at(-g * 3.6, -7.5, 8.5, pitCamFrom);
         at(0, 0.3, 0.2, pitCamAt);
       } else if (st === "service") {
         shot = "rear";
         at(-g * 3.4, -4.2, 1.1, pitCamFrom);
         at(-g * 0.4, -1.2, 0.5, pitCamAt);
       } else {
-        at(-g * 4.0, 22, 1.3, pitCamFrom);
+        at(-g * 2.2, 24, 1.8, pitCamFrom);
         pitCamAt.set(carAt.x, carAt.y + 0.45, carAt.z);
       }
       const nowMs = performance.now();
