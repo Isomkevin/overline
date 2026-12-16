@@ -253,6 +253,21 @@ export function placeBuildings(site: LandSite, biome: LandBiome, seed: number, k
     const paved = biome !== "savanna" && biome !== "arid";
     streets.push({ x0: vx - ax * 140, z0: vz - az * 140, x1: vx + ax * 140, z1: vz + az * 140, paved });
     streets.push({ x0: vx + az * 140, z0: vz - ax * 140, x1: vx - az * 140, z1: vz + ax * 140, paved: false });
+    // the road in to the circuit: from the village toward its middle, ending 70 m short of the walls
+    {
+      const dx = cx - vx, dz = cz - vz, d = Math.hypot(dx, dz) || 1;
+      let ex = vx, ez = vz;
+      for (let k = 10; k < d; k += 10) {
+        const x = vx + (dx / d) * k, z = vz + (dz / d) * k;
+        if (site.away(x, z) < 70) break;
+        ex = x;
+        ez = z;
+      }
+      if (Math.hypot(ex - vx, ez - vz) > 60) {
+        streets.push({ x0: vx, z0: vz, x1: ex, z1: ez, paved });
+        for (let k = 0; k <= Math.hypot(ex - vx, ez - vz); k += 10) taken.push({ x: vx + (dx / d) * k, z: vz + (dz / d) * k, r: 4 });
+      }
+    }
     // the streets themselves are kept clear
     for (let k = -140; k <= 140; k += 10) {
       taken.push({ x: vx + ax * k, z: vz + az * k, r: 4 });
