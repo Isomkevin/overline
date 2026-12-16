@@ -25,6 +25,24 @@ for (const id of ids) {
   const samples = getActiveTrackData(GAME_TRACK_SAMPLES).samples;
   const base = { id, samples, wallOuterAt: tracksideWallAt, pavedOuterAt: tracksidePavedAt };
   check(proceduralLandProbe({ ...base, biome: "savanna" }).flora === null, `${id}: the savanna grows no extra flora`);
+  for (const biome of ["savanna", "temperate", "highland", "coastal", "arid"] as const) {
+    const land = proceduralLandProbe({ ...base, biome });
+    const b = land.buildings;
+    check(b.length >= 40, `${id} ${biome}: villages and farmsteads stand round it`, `${b.length} buildings`);
+    let near = 0;
+    for (const s of b) {
+      let best = Infinity;
+      for (let i = 0; i < samples.length; i += 2) best = Math.min(best, Math.hypot(samples[i].position.x - s.x, samples[i].position.z - s.z));
+      if (best < 150) near++;
+    }
+    check(near === 0, `${id} ${biome}: none within 150 m of the circuit`, `${near}`);
+    if (land.lake) check(b.every((s) => land.lake!.shoreDist(s.x, s.z) > 20), `${id} ${biome}: none by the water's edge`);
+    let overlap = 0;
+    for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) if (Math.hypot(b[i].x - b[j].x, b[i].z - b[j].z) < 5) overlap++;
+    check(overlap === 0, `${id} ${biome}: no two stand in each other`, `${overlap}`);
+    const again = proceduralLandProbe({ ...base, biome }).buildings;
+    check(again.length === b.length && again.every((s, i) => s.x === b[i].x && s.kind === b[i].kind), `${id} ${biome}: the same every time`);
+  }
   for (const biome of ["temperate", "highland", "coastal", "arid"] as const) {
     for (const light of [false, true]) {
       const land = proceduralLandProbe({ ...base, biome, light });

@@ -106,14 +106,15 @@ export function createRaceGarage(team: RaceGarageTeam, box: PitBox, garageSide: 
     if (!g) return;
     g.fillStyle = "#0b0e14";
     g.fillRect(0, 0, cv.width, cv.height);
-    g.fillStyle = team.colour;
+    const accent = team.kit?.accent ?? team.colour;
+    g.fillStyle = accent;
     g.fillRect(0, 0, cv.width, 22);
     g.fillStyle = "#0b0e14";
     g.font = "bold 13px Inter, Arial, sans-serif";
     g.fillText(`RACE${lap ? ` · LAP ${Math.max(1, lap.lap)}/${lap.laps}` : ""}`, 8, 16);
     rows.slice(0, 11).forEach((r, i) => {
       const y = 30 + i * 26;
-      g.fillStyle = r.player ? team.colour : i % 2 ? "#141924" : "#10141d";
+      g.fillStyle = r.player ? accent : i % 2 ? "#141924" : "#10141d";
       g.fillRect(6, y, cv.width - 12, 24);
       g.fillStyle = r.player ? "#0b0e14" : r.colour;
       g.fillRect(8, y + 3, 5, 18);

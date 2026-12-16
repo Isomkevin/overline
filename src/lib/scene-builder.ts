@@ -1773,6 +1773,8 @@ export function buildCircuitScene(
           bumpStaticShadows();
         }
       );
+      // its villages and farmsteads (no venue here to keep clear of)
+      land.plant();
       fallbackGroup.add(land.group);
       land.group.updateMatrixWorld(true);
       // The trackside again, its walls and run-off edges now reaching down to the land beside them

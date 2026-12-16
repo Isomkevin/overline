@@ -5,6 +5,7 @@ import { createGltfLoader } from "@/lib/render/gltf-loader";
 import { withBasePath } from "@/lib/base-path";
 import { attachSceneryInstances } from "@/lib/render/scenery-instances";
 import { buildFlora, floraTint, FLORA, type FloraBiome, type FloraKind, type FloraSpot } from "@/lib/render/biome-flora";
+import { buildBuildings, buildStreets, FOOT, placeBuildings, type BuildingSpot, type LandSite, type Street } from "@/lib/render/land-buildings";
 
 /**
  * Overline: the land round a circuit whose own model can't be had (it is missing, or sealed for builds without the
@@ -1109,6 +1110,32 @@ function placeFlora(land: Land, rand: () => number, light: boolean, biome: Flora
   return spots;
 }
 
+/** The land as the buildings see it (land-buildings.ts) */
+function landSite(land: Land): LandSite {
+  const { field } = land;
+  return {
+    heightAt: (x, z) => heightAt(land, x, z).y,
+    away: (x, z) => {
+      const n = field.nearest(x, z, 8);
+      const past = n.k >= 0 ? n.d - field.reach[n.k] : n.d;
+      const dx = Math.max(field.minX - x, 0, x - field.maxX);
+      const dz = Math.max(field.minZ - z, 0, z - field.maxZ);
+      return Math.max(past, Math.hypot(dx, dz));
+    },
+    wet: (x, z) => lakeShoreDist(land.lake, x, z) < 25,
+    minX: field.minX,
+    maxX: field.maxX,
+    minZ: field.minZ,
+    maxZ: field.maxZ,
+  };
+}
+
+const seedOf = (id: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return h >>> 0;
+};
+
 /** The trees, in the tile and level layout of a foliage file, for attachSceneryInstances */
 function buildTreeTiles(models: Map<Model, LevelSpec[]>, spots: Record<Model, Spot[]>): THREE.Group {
   const root = new THREE.Group();
@@ -1166,6 +1193,7 @@ export function proceduralLandProbe(o: ProceduralTerrainOptions): {
   lake: { cx: number; cz: number; waterY: number; shoreDist: (x: number, z: number) => number } | null;
   trees: { acacia: { x: number; y: number; z: number }[]; shrub: { x: number; y: number; z: number }[] };
   flora: Record<FloraKind, FloraSpot[]> | null;
+  buildings: BuildingSpot[];
   build: () => THREE.Mesh;
 } {
   const rand = rngFor(`${o.id}:terrain`);
@@ -1178,6 +1206,7 @@ export function proceduralLandProbe(o: ProceduralTerrainOptions): {
     lake: lake ? { cx: lake.cx, cz: lake.cz, waterY: lake.waterY, shoreDist: (x, z) => lakeShoreDist(lake, x, z) } : null,
     trees: placeTrees(land, rngFor(`${o.id}:trees`), o.light === true, o.biome),
     flora: o.biome && o.biome !== "savanna" ? placeFlora(land, rngFor(`${o.id}:flora`), o.light === true, o.biome) : null,
+    buildings: placeBuildings(landSite(land), o.biome ?? "savanna", seedOf(`${o.id}:buildings`), [], o.light === true),
     build: () => buildTerrainMesh(land, rngFor(`${o.id}:terrain`), o.light === true, PALETTES[o.biome ?? "savanna"]),
   };
 }
@@ -1211,12 +1240,45 @@ export function buildProceduralLand(o: ProceduralTerrainOptions, onTrees?: () =>
   if (lake) group.add(buildLakeMesh(lake));
   // the biome's own woods, palms and rocks (no file to wait for), planted once the venue's buildings are placed so
   // none stands in a stand or a garage (`plant`); the savanna's acacias come with the foliage file
+  // The land's villages and farmsteads, then its trees clear of them (and of the venue's buildings, `keepOut`)
   let planted = false;
+  const clearings: { x: number; z: number; r: number }[] = [];
+  // the clearings by 64 m cell, so thousands of trees test only the few near them
+  const cells = new Map<string, { x: number; z: number; r: number }[]>();
+  const index = () => {
+    cells.clear();
+    for (const c of clearings) {
+      const span = Math.ceil((c.r + 8) / 64);
+      const ci = Math.floor(c.x / 64), cj = Math.floor(c.z / 64);
+      for (let i = -span; i <= span; i++) for (let j = -span; j <= span; j++) {
+        const k = `${ci + i}:${cj + j}`;
+        (cells.get(k) ?? cells.set(k, []).get(k)!).push(c);
+      }
+    }
+  };
+  const cleared = (x: number, z: number, pad: number) => (cells.get(`${Math.floor(x / 64)}:${Math.floor(z / 64)}`) ?? []).some((f) => Math.hypot(f.x - x, f.z - z) < f.r + pad);
   const plant = (keepOut: readonly { x: number; z: number; r: number }[] = []) => {
-    if (planted || !o.biome || o.biome === "savanna") return;
+    if (planted) return;
     planted = true;
-    const spots = placeFlora(land, rngFor(`${o.id}:flora`), light, o.biome);
-    if (keepOut.length) for (const k of Object.keys(spots) as FloraKind[]) spots[k] = spots[k].filter((s) => !keepOut.some((f) => Math.hypot(f.x - s.x, f.z - s.z) < f.r + 4));
+    const biome = o.biome ?? "savanna";
+    const site = landSite(land);
+    const streets: Street[] = [];
+    const buildings = placeBuildings(site, biome, seedOf(`${o.id}:buildings`), keepOut, light, streets);
+    if (buildings.length) group.add(buildBuildings(buildings, biome));
+    const roads = buildStreets(streets, site.heightAt, site.wet);
+    if (roads) group.add(roads);
+    // `?profile`: where they stand, for pictures (the free camera)
+    if (typeof window !== "undefined" && /[?&]profile/.test(window.location?.search ?? ""))
+      (window as unknown as { __lcBuildings?: unknown }).__lcBuildings = buildings.map((b) => ({ kind: b.kind, x: b.x, y: b.y, z: b.z }));
+    clearings.push(...keepOut, ...buildings.map((b) => ({ x: b.x, z: b.z, r: FOOT[b.kind] * b.scale + 3 })));
+    for (const st of streets) {
+      const len = Math.hypot(st.x1 - st.x0, st.z1 - st.z0);
+      for (let d = 0; d <= len; d += 8) clearings.push({ x: st.x0 + ((st.x1 - st.x0) * d) / len, z: st.z0 + ((st.z1 - st.z0) * d) / len, r: 3 });
+    }
+    index();
+    if (biome === "savanna") return;
+    const spots = placeFlora(land, rngFor(`${o.id}:flora`), light, biome);
+    for (const k of Object.keys(spots) as FloraKind[]) spots[k] = spots[k].filter((s) => !cleared(s.x, s.z, 4));
     group.add(buildFlora(spots, 300, { x: field.cx, z: field.cz, r: 700 }));
   };
   if (o.foliageUrl || o.foliage) {
@@ -1224,7 +1286,9 @@ export function buildProceduralLand(o: ProceduralTerrainOptions, onTrees?: () =>
     void loadFoliageScene(o).then((scene) => {
       const models = scene ? foliageModels(scene) : null;
       if (!models) return;
-      const tiles = buildTreeTiles(models, placeTrees(land, treeRand, light, o.biome));
+      const trees = placeTrees(land, treeRand, light, o.biome);
+      for (const k of Object.keys(trees) as Model[]) trees[k] = trees[k].filter((s) => !cleared(s.x, s.z, 3));
+      const tiles = buildTreeTiles(models, trees);
       const holder = new THREE.Group();
       holder.name = "Overline_Procedural_Foliage_Root";
       group.add(holder);
