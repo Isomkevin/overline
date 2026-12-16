@@ -180,7 +180,7 @@ function technicalLoopholeMemo(ctx: PaddockContext, tech: TechSummary): string {
     )})`,
     grey.length ? `ch = Choices([${grey.map((_, i) => `g${i}`).join(", ")}])` : "",
     suspect
-      ? `pr = Para(${q(`${suspect.name} (${suspect.personality}): ${seenConcept ? `the pit-lane cameras show a ${seenConcept.name.toLowerCase()}.` : `their speed trap is up ${suspect.trapJumpKmh} km/h on their own average.`} ${seenConcept ? "We can make them explain it to the Stewards: a 25k deposit, lost if they find nothing." : "Nothing a camera can see yet. I would wait for more evidence."}`)})`
+      ? `pr = Para(${q(`${suspect.name} (${suspect.personality}): ${seenConcept ? `the pit-lane cameras show ${/^[aeiou]/i.test(seenConcept.name) ? "an" : "a"} ${seenConcept.name.toLowerCase()}.` : `their speed trap is up ${suspect.trapJumpKmh} km/h on their own average.`} ${seenConcept ? "We can make them explain it to the Stewards: a 25k deposit, lost if they find nothing." : "Nothing a camera can see yet. I would wait for more evidence."}`)})`
       : "",
     suspect && seenConcept ? `cs = Calls([PCall(${q(`Protest ${suspect.name}`)}, @ProtestPart(${q(suspect.id)}, ${q(seenConcept.partId)}), "warn"), PCall("Is this ethical?", @ToAssistant("Is any of this against the spirit of the rules?"), "info")])` : `cs = Calls([PCall("Is this ethical?", @ToAssistant("Is any of this against the spirit of the rules?"), "info")])`,
   ];

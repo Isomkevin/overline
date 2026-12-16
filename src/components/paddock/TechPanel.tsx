@@ -241,7 +241,7 @@ export function TechPanel({ world, budgetK, actions, tests, demo }: { world: Tec
                       {o.trapJumpKmh > 1 &&
                         PART_CATALOGUE.filter((p) => p.concept && p.visibility < 0.3 && ((p.effect.dragMult ?? 1) < 1 || p.effect.rearWingFlex)).map((p) => (
                           <Button key={p.id} size="sm" variant="ghost" onClick={() => actions.protest(t.id, p.id)} disabledReason={budgetK < 25 ? "A 25k deposit" : undefined}>
-                            Suspect a {p.name.toLowerCase()}?
+                            Suspect {/^[aeiou]/i.test(p.name) ? "an" : "a"} {p.name.toLowerCase()}?
                           </Button>
                         ))}
                     </div>

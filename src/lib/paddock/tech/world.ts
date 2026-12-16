@@ -121,6 +121,8 @@ export function createWorld(setup: WorldSetup): TechWorld {
   };
 }
 
+/** "an aeroelastic rear wing", "a stall vent" */
+const aOrAn = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name.toLowerCase()}`;
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 const player = (w: TechWorld) => w.teams.find((t) => t.player)!;
 const teamById = (w: TechWorld, id: string) => w.teams.find((t) => t.id === id);
@@ -284,8 +286,8 @@ export function protest(w0: TechWorld, targetTeamId: string, partId: string): Ac
   if (!runs) {
     // The car doesn't run it: dismissed on sight
     h.status = "ruled";
-    h.outcome = { verdict: "legal", score: 0, factors: [{ name: "Not on the car", weight: -1, detail: `${target.name} does not run a ${part.name.toLowerCase()}.` }], disqualified: false, fineK: 0, partBanned: false, repDelta: -3, depositLostK: PROTEST_DEPOSIT_K };
-    h.reasons = `The Stewards find that ${target.name}'s car does not carry a ${part.name.toLowerCase()}. The protest is dismissed and the deposit kept.`;
+    h.outcome = { verdict: "legal", score: 0, factors: [{ name: "Not on the car", weight: -1, detail: `${target.name} does not run ${aOrAn(part.name)}.` }], disqualified: false, fineK: 0, partBanned: false, repDelta: -3, depositLostK: PROTEST_DEPOSIT_K };
+    h.reasons = `The Stewards find that ${target.name}'s car does not carry ${aOrAn(part.name)}. The protest is dismissed and the deposit kept.`;
     me.reputation = Math.max(0, me.reputation - 3);
     say(w, "ruling", `Stewards dismiss ${me.name}'s protest: ${target.name} runs no ${part.name.toLowerCase()}.`, me.id);
     return { world: w, ok: true, message: "Protest dismissed at once: they don't run it" };
