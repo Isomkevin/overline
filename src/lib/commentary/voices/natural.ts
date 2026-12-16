@@ -18,6 +18,7 @@ import type { CommentaryLine, Speaker, Tone } from "../types";
 import { SpeechVoice, type VoiceOutput } from "../voice";
 
 import { type VoiceSettings, type VoiceEngineId } from "./voice-settings";
+import { cachedSynth } from "./speech-cache";
 export { DEFAULT_VOICE, KOKORO_VOICES, type VoiceSettings, type VoiceEngineId } from "./voice-settings";
 
 export interface Pcm {
@@ -286,14 +287,17 @@ export class NaturalVoice implements VoiceOutput {
     const k = this.key(line);
     if (this.made.has(k)) return;
     const e = this.engine();
-    if (e.status === "failed" || this.resting) return;
     const v = this.voices()[line.speaker as Speaker];
     const speed = SPEED[line.tone] ?? 1;
     const [a, b] = splitFirst(line.text);
+    // with the engine down or resting, lines this computer made before still play from its cache
+    const cacheOnly = e.status === "failed" || this.resting;
+    const make = (text: string) =>
+      cachedSynth(v, speed, text, () => (cacheOnly ? Promise.reject(new Error("not made here before")) : e.synth(text, v, speed)));
     const t0 = performance.now();
-    const first = e.synth(a, v, speed);
+    const first = make(a);
     first.then((x) => console.info(`[commentary] ${e.id} made ${(x.pcm.length / x.rate).toFixed(1)} s of ${line.speaker} in ${Math.round(performance.now() - t0)} ms`)).catch(() => {});
-    const rest = b ? { text: b, pcm: first.then(() => e.synth(b, v, speed)) } : null;
+    const rest = b ? { text: b, pcm: first.then(() => make(b)) } : null;
     rest?.pcm.catch(() => {});
     first.catch(() => this.made.delete(k));
     this.made.set(k, { first, rest });

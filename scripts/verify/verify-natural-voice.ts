@@ -147,6 +147,32 @@ async function main() {
     await auto2.synth("Into the first corner side by side.", "bf_emma", 1);
     check(auto2.using.rtf < 0.8, "fast enough here: Kokoro keeps the booth");
   }
+  console.log("Lines made once are kept on this computer");
+  {
+    const store = new Map<string, Response>();
+    (globalThis as unknown as { caches: unknown }).caches = {
+      open: async () => ({
+        match: async (u: string) => store.get(u)?.clone(),
+        put: async (u: string, r: Response) => void store.set(u, r),
+        keys: async () => [...store.keys()],
+        delete: async (u: string) => store.delete(u),
+      }),
+    };
+    const { SpeechCache, cachedSynth } = await import("../../src/lib/commentary/voices/speech-cache");
+    let made = 0;
+    const make = async () => ((made += 1), { pcm: new Float32Array([0.1, -0.2, 0.3]), rate: 24000 });
+    await cachedSynth("bf_emma", 1.05, "Lights out and away they go.", make);
+    await sleep(20);
+    await cachedSynth("bf_emma", 1.05, "Lights out and away they go.", make);
+    check(made === 1, "a line said twice is made once");
+    const fresh = new SpeechCache();
+    const back = await fresh.get("bf_emma", 1.05, "Lights out and away they go.");
+    check(!!back && back.rate === 24000 && Math.abs(back.pcm[1] + 0.2) < 1e-6, "and comes back from the browser's store in a new session, sample for sample");
+    check((await fresh.get("bm_george", 1.05, "Lights out and away they go.")) === null, "another voice's line is not taken for it");
+    const small = new SpeechCache(3);
+    for (let i = 0; i < 6; i++) await small.put("bf_emma", 1, `line ${i}`, { pcm: new Float32Array(1), rate: 24000 });
+    check(store.size <= 4, `the store stays bounded (${store.size} lines kept)`);
+  }
   if (failed) {
     console.log(`${failed} check(s) failed.`);
     process.exit(1);

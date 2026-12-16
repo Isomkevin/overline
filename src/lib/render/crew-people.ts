@@ -290,7 +290,7 @@ export class PersonRig {
     const spine = this.restQ.get("spine05");
     if (spine) this.setWorld("spine05", torsoQ.clone().multiply(spine));
     const neck = this.restQ.get("neck01");
-    if (neck) this.setWorld("neck01", torsoQ.clone().multiply(_q2.setFromEuler(_e.set(p.nod, 0, 0))).multiply(neck));
+    if (neck) this.setWorld("neck01", torsoQ.clone().multiply(_q2.setFromEuler(_e.set(p.nod, p.look ?? 0, 0, "YXZ"))).multiply(neck));
     // arms in the torso's frame: hanging down, raised forward by `arm`, out by `out`, the elbow bending forward
     for (const side of [1, -1] as const) {
       const s = side > 0 ? "L" : "R";

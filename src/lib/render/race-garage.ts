@@ -11,7 +11,7 @@ import type { PitBox } from "@/lib/sim/pit/pit-lane";
 import { createTeamGarage, type TeamGarage } from "./team-garage";
 import { loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import type { KitColours } from "@/lib/mods/team-kit";
-import { copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
+import { attention, copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
 
 export interface RaceGarageTeam {
   name: string;
@@ -141,6 +141,7 @@ export function createRaceGarage(team: RaceGarageTeam, box: PitBox, garageSide: 
         const w = 0.5 - 0.5 * Math.cos((time / p.period) * Math.PI * 2 + p.phase);
         mixPose(p.a, p.b, w * w * (3 - 2 * w), p.now);
         p.now.lean += Math.sin(time * 1.7 + p.phase) * 0.012;
+        p.now.look = p.object.userData.look = (p.object.userData.look ?? 0) + (attention(p.object, camPos, time, p.phase, 12) - (p.object.userData.look ?? 0)) * Math.min(1, dtS * 4);
         p.rig.apply(p.now, 0.4);
       }
       screenT += dtS;

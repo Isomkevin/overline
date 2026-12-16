@@ -23,7 +23,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { createTeamGarage, GARAGE_D, GARAGE_W, type TeamGarage } from "./team-garage";
 import { loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import { withBasePath } from "@/lib/base-path";
-import { copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
+import { attention, copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
 import { createPitCrewVisual, type PitCrewVisual } from "./pit-crew-visual";
 import type { ServicePlan } from "@/lib/sim/pit/pit-crew";
 import type { PitBox } from "@/lib/sim/pit/pit-lane";
@@ -644,6 +644,7 @@ export class GarageScene {
       mixPose(p.a, p.b, w * w * (3 - 2 * w), p.now);
       // breathing
       p.now.lean += Math.sin(this.time * 1.7 + p.phase) * 0.012;
+      p.now.look = p.object.userData.look = (p.object.userData.look ?? 0) + (attention(p.object, this.camPos, this.time, p.phase, 6) - (p.object.userData.look ?? 0)) * Math.min(1, dt * 4);
       p.rig.apply(p.now, p.grip);
     }
     this.stepPractice(dt);

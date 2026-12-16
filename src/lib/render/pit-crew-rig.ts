@@ -38,6 +38,8 @@ export interface Pose {
   twist: number;
   /** The head's nod forward */
   nod: number;
+  /** The head's turn on the neck (+ to its left, as `twist`): where it looks, past the torso */
+  look: number;
   /** Each shoulder: forward raise, out-to-the-side raise; each elbow's bend */
   lArm: number;
   lOut: number;
@@ -52,7 +54,7 @@ export interface Pose {
   rKnee: number;
 }
 
-export const STAND: Pose = { hipH: HIP_H, lean: 0.04, twist: 0, nod: 0.05, lArm: 0.08, lOut: 0.12, lElbow: 0.2, rArm: 0.08, rOut: 0.12, rElbow: 0.2, lHip: 0, lKnee: 0, rHip: 0, rKnee: 0 };
+export const STAND: Pose = { hipH: HIP_H, lean: 0.04, twist: 0, nod: 0.05, look: 0, lArm: 0.08, lOut: 0.12, lElbow: 0.2, rArm: 0.08, rOut: 0.12, rElbow: 0.2, lHip: 0, lKnee: 0, rHip: 0, rKnee: 0 };
 
 const POSE_KEYS = Object.keys(STAND) as (keyof Pose)[];
 
@@ -81,6 +83,23 @@ export function springPose(a: Pose, vel: Pose, b: Pose, dt: number, omega = 14, 
 
 /** A pose of zeros: a spring's velocity at rest */
 export const stillPose = (): Pose => Object.fromEntries(POSE_KEYS.map((k) => [k, 0])) as unknown as Pose;
+
+const _att = new THREE.Vector3();
+/**
+ * Where a person in a room looks (a head turn for `Pose.look`): at the camera when it comes within `nearM` and is in
+ * front of them (someone walking up is noticed), else a glance aside now and then, held, and back to the work
+ */
+export function attention(person: THREE.Object3D, cam: THREE.Vector3, timeS: number, phase: number, nearM: number): number {
+  person.getWorldPosition(_att);
+  const dx = cam.x - _att.x, dz = cam.z - _att.z;
+  if (dx * dx + dz * dz < nearM * nearM) {
+    let d = Math.atan2(dx, dz) - person.rotation.y;
+    d = ((d + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    if (Math.abs(d) < 2.0) return Math.max(-1.0, Math.min(1.0, d * 0.8));
+  }
+  const g = Math.sin(timeS * 0.21 + phase * 3);
+  return g > 0.8 ? (g - 0.8) * 3.5 * Math.sign(Math.sin(timeS * 0.05 + phase)) : 0;
+}
 
 export function copyPose(p: Pose): Pose {
   return { ...p };
@@ -622,7 +641,7 @@ export function poseFigure(meshes: CrewMeshes, pos: THREE.Vector3, yaw: number, 
   // neck and helmet
   _j.copy(_torso).multiply(T(0, NECK_Y, 0));
   meshes.add("collar", _j, look.trim);
-  _a.copy(_j).multiply(T(0, 0.065, 0)).multiply(R(pose.nod, 0, 0));
+  _a.copy(_j).multiply(T(0, 0.065, 0)).multiply(R(0, pose.look ?? 0, 0)).multiply(R(pose.nod, 0, 0));
   _b.copy(_a).multiply(T(0, 0, 0));
   meshes.add("neck", _b.multiply(T(0, 0.07, 0)));
   _c.copy(_a).multiply(T(0, 0.045, 0.0));

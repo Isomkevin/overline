@@ -271,7 +271,7 @@ without AI, offline and off, and holds for the engineer's radio.
 | System | Changed scores | Why |
 |---|---|---|
 | Pit stop (race) | Visual 5→6, animation 4→5, gameplay 7→8, integration 7→8 | Nose change, sounds, clearance, plan and decisions from the Paddock |
-| Pit crew and people | Animation 4→6, visual 5→7 (gloves and boots) | No clipping, measured; a spring under every pose (weight, overshoot, settle); breathing, weight shifts and a stance of its own for each; they watch the car in and out; the gun's rattle, the jack man's heave, the tyre men taking the weight; the gun in the gunner's hand |
+| Pit crew and people | Animation 4→6→7, visual 5→7 (gloves and boots) | No clipping, measured; a spring under every pose (weight, overshoot, settle); breathing, weight shifts and a stance of its own for each; they watch the car in and out; the gun's rattle, the jack man's heave, the tyre men taking the weight; the gun in the gunner's hand |
 | Pit equipment (new row) | Visual 4→6 | A modern wheel gun (grip, D-handle, collar, hex socket), its hose hanging from an air gantry over the box out to the garage front |
 | Team kits and creator skin packs (new) | Gameplay 6, UX 7, integration 8, modding 8 | Six original kits, packages' kits (`kits` in mod.json), the player's own made in the Paddock, exported as a package or published for review; crew and garage, Paddock and race |
 | Generated circuits | Environment 3→8, gameplay 6→7, polish 4→6 | Flow gate, landscapes; each biome's own flora (conifer forests on the highlands, mixed woods, palms by the water, boulders and scrub in the arid lands), near and far models per tile, a drawing budget, the far woods in the land's colour, snow on high ridges, nothing under the venue's buildings; villages (a church, houses along a paved and a dirt street) and farmsteads (house, barn, silo, a track out) in each biome's style, the trees clear of them; the same for a real circuit drawn without its model; towns and cities (shops, flats, glass towers, warehouses, a filling station, street grids); cars on every street and road, people on a town's pavements, street lamps, windows lit room by room at night |
@@ -285,6 +285,15 @@ sentence at a time; the crew wear gloves and boots; each generated circuit's lan
 weakest dimensions now: the people's faces and motion up close (6), the generated circuits' environments (7: no
 roads joining the villages to the circuit, no crowds outside the venue), and the
 browser-voice fallback on a computer with neither a GPU nor a cloud connection.
+
+Fourth pass, 17 December: the people's heads turn on their necks, the eyes leading and the shoulders following a
+little (they watch the car in and out; a waiting crew member glances aside and back; garage staff turn to look at you
+as you walk up); the walk is a walk (the stride lengthens with speed, the knee bends through the swing and straightens
+under the weight, the arms swing against the legs, the shoulders counter the hips, the body rises over each step) and
+breaks into a run past 3 m/s. Pit crew and people: animation 6→7. Their faces up close stay at visual 7 (a painted
+mask, not a sculpted, rigged face). The booth keeps every line it makes on the player's computer (the browser's Cache
+Storage, 600 lines, oldest out): a line said before plays at once, and when the neural voice rests on a slow computer
+its cached lines still play in it; only lines new to that computer fall back to the browser's voice.
 
 Backlog noted: commentary and the engineer are English only. Other languages need their own line library, voices and
 name pronunciation, not a translation.
