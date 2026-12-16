@@ -86,3 +86,14 @@ standing off the skin, with folds and joint creases), a modelled hair shell (wit
 detail: pores, mottling, eye sockets, lips, nostrils and stubble, carried in the mask's alpha so teams still recolour
 the kit. The pit HUD's servicing panel shows each corner's wheel job and the jacks as the crew works, and names a
 fumbled job where it happened.
+
+## One team, Paddock to pit lane
+
+The Paddock and the race share the team. The crew's numbers come from `crewOf` alone: the Paddock's Pit crew card, a
+practice stop in the 3D garage (the race's own `planService` and `pit-crew-visual`, on the race car) and every race
+stop use them. Practice drills the crew (`practiceStop` in tech/world.ts: up to three a round, fading 40 % a round),
+which the race feels as fewer fumbles and a tighter spread. The race logs each of the player's stops
+(`paddock/pit-log.ts`) for the garage's monitor and the crew card. In a generated circuit's pit lane the player's bay is
+the Paddock's own garage (`render/race-garage.ts`, the venue's bay taken out with `hideGarageBay`), its big screen on
+the live order, the strategist and technical director at the monitors; the crew wears the team's colours. See
+`docs/quality-audit.md` for the audit, scorecard and roadmap.

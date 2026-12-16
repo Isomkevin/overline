@@ -352,6 +352,9 @@ import { crewErrorText } from "@/lib/sim/pit/pit-crew";
 import { createPitBoxVisual } from "@/lib/render/pit-box-visual";
 import type { PitBox } from "@/lib/sim/pit/pit-lane";
 import { createPitCrewVisual, crewColourFor, type PitCrewEntry } from "@/lib/render/pit-crew-visual";
+import { logRaceStop } from "@/lib/paddock/pit-log";
+import { createRaceGarage, type RaceGarage } from "@/lib/render/race-garage";
+import { GARAGE_BAY, hideGarageBay, showGarageBay } from "@/lib/render/procedural-venue";
 import { createPitGuideVisual } from "@/lib/render/pit-guide-visual";
 import { pitGuideWanted } from "@/lib/sim/pit/pit-guide";
 import { VrPresenter } from "@/lib/vr/vr-presenter";
@@ -2621,6 +2624,7 @@ export class DriveSession {
     const pitCamPos = new THREE.Vector3();
     const pitCamLook = new THREE.Vector3();
     const pitCamPt = { x: 0, y: 0, z: 0, tx: 0, tz: 1 };
+    const pitCamCar = new THREE.Vector3();
     let pitCamShot = "";
     let pitCamWasOn = false;
     let pitCamLastMs = 0;
@@ -2657,14 +2661,17 @@ export class DriveSession {
       let shot: string = st ?? "";
       if (st === "lane") {
         // tracking: abreast of the car on the pit wall's side, up and a little behind it
-        pitCamFrom.set(carAt.x, carAt.y, carAt.z).addScaledVector(pitCamAt.set(-c * g, 0, sn * g), 8.5);
-        pitCamFrom.x -= sn * 5;
-        pitCamFrom.z -= c * 5;
-        pitCamFrom.y = box.y + 3.4;
+        // (inside the pit wall's line: the stands every third box stand 3.7 m out from the lane's middle)
+        pitCamFrom.set(carAt.x, carAt.y, carAt.z).addScaledVector(pitCamAt.set(-c * g, 0, sn * g), 3.0);
+        pitCamFrom.x -= sn * 6;
+        pitCamFrom.z -= c * 6;
+        pitCamFrom.y = box.y + 4.4;
         pitCamAt.set(carAt.x, carAt.y + 0.5, carAt.z);
       } else if (st === "boxing") {
-        at(g * 2.4, 10, 2.0, pitCamFrom);
-        pitCamAt.set(carAt.x, carAt.y + 0.5, carAt.z);
+        // ahead of the box on the lane's side, looking back into it: the crew waiting in front of the team's own
+        // garage, the car turning in toward them
+        at(-g * 3.0, 11.5, 3.2, pitCamFrom);
+        at(g * 1.4, -0.6, 0.9, pitCamAt).lerp(pitCamCar.set(carAt.x, carAt.y + 0.5, carAt.z), 0.5);
       } else if (st === "service" && into < 0.32) {
         shot = "wheel";
         at(-g * 3.1, 3.4, 0.75, pitCamFrom);
@@ -2702,6 +2709,14 @@ export class DriveSession {
     };
     /** The crews at the boxes of the cars stopping (pit-crew-visual.ts), acting out their crew's plan */
     const pitCrews = track.pitLane ? createPitCrewVisual() : null;
+    /** The player's team garage in the pit lane (race-garage.ts), built once the player's box is known */
+    let raceGarage: RaceGarage | null = null;
+    let raceGarageBay: number | null = null;
+    /** The player's team colour: the Paddock's team in a career round, the game's volt otherwise */
+    const playerTeamColour = (): string => {
+      const c = (raceOverride as RaceOverride | null)?.paddock?.team?.colour ?? "";
+      return /^#[0-9a-f]{6}$/i.test(c) ? c : "#ccff00";
+    };
     if (pitCrews) scene.add(pitCrews.group);
     const pitCrewEntries: PitCrewEntry[] = [];
     /** The way into the player's box once the stop is called (pit-guide.ts), on its own setting; built on the first call */
@@ -7794,6 +7809,18 @@ export class DriveSession {
           }
           if (step.serviced) {
             servicePitStop(step.serviced.compound, step.serviced.repair);
+            // The stop goes into the Paddock's log: the garage shows how the crew did when it counted
+            const done = pitStop.service?.plan;
+            if (done) {
+              logRaceStop(raceOverride?.paddock?.careerId ?? null, {
+                at: Date.now(),
+                trackId,
+                lap: physics.telemetry.race?.standings?.find((r) => r.isPlayer)?.lap ?? 0,
+                stationaryS: done.releaseS,
+                error: done.error ? crewErrorText(done.error) : null,
+                compound: step.serviced.compound,
+              });
+            }
             // The field drove the car in on its autopilot: it drives it out again
             aiField?.playerCrewDone?.();
           }
@@ -8245,6 +8272,42 @@ export class DriveSession {
           pitBoxShownIndex = pitStop.box.index;
           scene.add(pitBoxVisual.group);
           seatPitBox();
+          // The player's own garage behind the box: the Paddock's team garage in the venue's bay
+          if (pitStop.lane) {
+            raceGarage?.dispose();
+            raceGarage = null;
+            if (raceGarageBay !== null) showGarageBay(scene, raceGarageBay);
+            raceGarageBay = null;
+            const lane = pitStop.lane;
+            const b = pitStop.box;
+            const lp = lane.pointAt(b.laneM);
+            const side: 1 | -1 = (b.x - lp.x) * Math.cos(b.yawRad) - (b.z - lp.z) * Math.sin(b.yawRad) >= 0 ? 1 : -1;
+            let spacing = Infinity;
+            for (let i = 1; i < lane.boxes.length; i++) spacing = Math.min(spacing, Math.abs(lane.boxes[i].laneM - lane.boxes[i - 1].laneM));
+            const widthM = Math.min(8, Number.isFinite(spacing) ? spacing : 7);
+            const bayHidden = hideGarageBay(scene, b.index);
+            console.info(`[pit] team garage at box ${b.index}: ${bayHidden ? "built" : "no venue bay here"}`);
+            if (bayHidden) {
+              raceGarageBay = b.index;
+              const team = (raceOverride as RaceOverride | null)?.paddock?.team;
+              raceGarage = createRaceGarage(
+                { name: team?.name ?? "Overline", colour: playerTeamColour(), number: team?.number ?? "01" },
+                b,
+                side,
+                { frontM: GARAGE_BAY.frontM, depthM: GARAGE_BAY.depthM, widthM }
+              );
+              scene.add(raceGarage.group);
+            }
+          }
+        }
+        if (raceGarage) {
+          const st = t.race?.standings;
+          raceGarage.update(
+            dtSeconds,
+            camera,
+            st?.map((r) => ({ code: r.driverCode, colour: r.teamColorHex, gapS: Number.isFinite(r.gapToLeaderS) ? r.gapToLeaderS : null, player: r.isPlayer, inPit: !!r.pitState && r.pitState !== "racing" })),
+            t.race ? { lap: t.race.lap, laps: t.race.totalLaps ?? 0 } : undefined
+          );
         }
         // Wherever the player can stop: practice and an AI race (not online, where `enabled` is off)
         pitBoxVisual?.update(t.pit, pitStop.enabled, nowMs / 1000);
@@ -8265,7 +8328,7 @@ export class DriveSession {
               state: t.pit.state,
               plan: svc?.plan ?? null,
               elapsedS: svc?.elapsedS ?? 0,
-              colour: "#ccff00",
+              colour: playerTeamColour(),
               compound: t.pit.strategy.nextCompound,
               garageSide: garageOf(pitStop.box),
             });
@@ -10521,6 +10584,7 @@ export class DriveSession {
       windscreenWater.dispose();
       virtualMirror.dispose();
       pitBoxVisual?.dispose();
+      raceGarage?.dispose();
       pitCrews?.dispose();
       pitGuide.dispose();
       floorSparks.dispose();

@@ -380,8 +380,12 @@ function garages(lane: NonNullable<ProceduralVenueOptions["pitLane"]>, garageSid
     t.translate(b.x + lx * cos + z * sin, b.y + y, b.z - lx * sin + z * cos);
     solid.push(t);
   };
+  // where each bay's garage lies in the merged meshes (its pieces, before the pit wall's stand), so a race can take one
+  // bay's out and put the player's team's own garage there (hideGarageBay)
+  const bayParts: { index: number; solid: [number, number]; lit: [number, number] }[] = [];
   for (const b of boxes) {
     const team = TEAM[b.index % TEAM.length];
+    const s0 = solid.length, l0 = lit.length;
     const front = GARAGE_FRONT_M;
     const back = front + GARAGE_DEPTH_M;
     const mid = (front + back) / 2;
@@ -410,6 +414,7 @@ function garages(lane: NonNullable<ProceduralVenueOptions["pitLane"]>, garageSid
     part(solid, b, front + 6.2, 0.75, 0, 0.5, 0.06, 1.8, 0x15171c);
     part(solid, b, front + 6.2, 0.38, 0, 0.12, 0.75, 0.12, 0x8a919c);
     part(solid, b, back - 1.9, 0.45, half - 1.8, 0.5, 0.9, 1.6, 0x3a3e46, 0.05);
+    bayParts.push({ index: b.index, solid: [s0, solid.length], lit: [l0, lit.length] });
     // the pit wall's stands, every third box, on the far side of the lane: a raised platform, a canopy, the screens
     if (b.index % 3 === 1) {
       const wx = -(3.2 + 3.5 + 0.9);
@@ -423,12 +428,20 @@ function garages(lane: NonNullable<ProceduralVenueOptions["pitLane"]>, garageSid
   }
   const mesh = (parts: THREE.BufferGeometry[], material: THREE.Material, name: string) => {
     if (!parts.length) return;
+    // each bay's vertices in the merged mesh
+    const starts: number[] = [];
+    let n = 0;
+    for (const g of parts) (starts.push(n), (n += g.getAttribute("position").count));
+    starts.push(n);
+    const which = name === "Venue_Garages" ? "solid" : "lit";
+    const bays = bayParts.map((bp) => ({ index: bp.index, start: starts[bp[which][0]], end: starts[bp[which][1]] }));
     const geo = mergeGeometries(parts, false);
     for (const g of parts) g.dispose();
     if (!geo) return;
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, material);
     m.name = name;
+    m.userData.bays = bays;
     m.castShadow = name !== "Venue_GarageLights";
     m.receiveShadow = true;
     group.add(m);
@@ -697,3 +710,47 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
   group.updateMatrixWorld(true);
   return group;
 }
+
+/**
+ * Take one bay's garage out of the venue's merged pit buildings (its triangles collapsed to nothing), for the race to
+ * put the player's team's own garage there. The neighbours' dividers stay, so the bay keeps its walls either side
+ */
+export function hideGarageBay(root: THREE.Object3D, boxIndex: number): boolean {
+  let hidden = false;
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    const bays = m.userData?.bays as { index: number; start: number; end: number }[] | undefined;
+    if (!m.isMesh || !bays) return;
+    const bay = bays.find((b) => b.index === boxIndex);
+    if (!bay || bay.end <= bay.start) return;
+    const pos = m.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const kept = ((m.userData.hiddenBays ??= {}) as Record<number, Float32Array>);
+    if (!kept[boxIndex]) kept[boxIndex] = (pos.array as Float32Array).slice(bay.start * 3, bay.end * 3);
+    const x = pos.getX(bay.start), y = pos.getY(bay.start), z = pos.getZ(bay.start);
+    for (let i = bay.start; i < bay.end; i++) pos.setXYZ(i, x, y, z);
+    pos.needsUpdate = true;
+    m.geometry.computeBoundingSphere();
+    hidden = true;
+  });
+  return hidden;
+}
+
+/** Put a bay's garage back as the venue built it (the player's box moved to another bay) */
+export function showGarageBay(root: THREE.Object3D, boxIndex: number): void {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    const bays = m.userData?.bays as { index: number; start: number; end: number }[] | undefined;
+    const kept = m.userData?.hiddenBays as Record<number, Float32Array> | undefined;
+    const bay = bays?.find((b) => b.index === boxIndex);
+    if (!m.isMesh || !bay || !kept?.[boxIndex]) return;
+    const pos = m.geometry.getAttribute("position") as THREE.BufferAttribute;
+    (pos.array as Float32Array).set(kept[boxIndex], bay.start * 3);
+    delete kept[boxIndex];
+    pos.needsUpdate = true;
+    m.geometry.computeBoundingSphere();
+  });
+}
+
+/** The venue's garage bay measurements, for a garage built to stand in one: distance from the box to the front, depth */
+export const GARAGE_BAY = { frontM: GARAGE_FRONT_M, depthM: GARAGE_DEPTH_M, heightM: GARAGE_H_M };
+

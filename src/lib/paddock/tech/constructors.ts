@@ -69,6 +69,13 @@ export interface Constructor {
   reputation: number;
   /** Public timing, per round raced: the team's best speed trap against the field's median (km/h) */
   trapHistory: { round: number; season: number; deltaKmh: number }[];
+  /** The pit crew's drilling this round and its carry-over (0-0.25): practice stops in the garage add to it, a
+   * round without practice lets it fade. Added to the crew's drill and, half of it, to its consistency */
+  drill?: number;
+  /** Practice stops run since the last round (the crew can be drilled a few times a weekend) */
+  drillRuns?: number;
+  /** The last practice stops, newest first */
+  practiceLog?: { round: number; totalS: number; error: string | null }[];
   /** The player's team: its budget as last agreed with the Paddock's own ledger (the difference since is the world's income or costs) */
   syncedK?: number;
   /** Public timing, per round raced: the team's best lap against the field's median best (s, negative is quicker) */
@@ -186,10 +193,18 @@ export function teamOfDriver(teams: readonly Constructor[], code: string): Const
  * A team's pit crew (sim/pit/pit-crew.ts): its pit-crew department's level (1-5) sets how good, the team's own seed how
  * the five skills spread around that. The same team and level give the same crew every round.
  */
-export function crewOf(team: Pick<Constructor, "id" | "staff">, seed = ""): import("@/lib/sim/pit/pit-crew").CrewAttributes {
+/** The most drilling a crew carries, what one practice stop adds, how many a weekend, what a round keeps of it */
+export const DRILL_MAX = 0.25;
+export const DRILL_STEP = 0.05;
+export const DRILL_RUNS_PER_ROUND = 3;
+export const DRILL_KEPT = 0.6;
+
+export function crewOf(team: Pick<Constructor, "id" | "staff" | "drill">, seed = ""): import("@/lib/sim/pit/pit-crew").CrewAttributes {
   const level = team.staff.pitcrew ?? 2;
   const quality = 0.12 + 0.17 * (Math.max(1, Math.min(5, level)) - 1) + 0.06;
   const r = (k: string) => seeded(`${seed}:${team.id}:crew:${k}`);
   const one = (k: string) => Math.max(0, Math.min(1, quality + (r(k) - 0.5) * 0.2));
-  return { wheels: one("w"), jacks: one("j"), consistency: one("c"), release: one("r"), drilled: one("d") };
+  const drill = Math.max(0, Math.min(DRILL_MAX, team.drill ?? 0));
+  const cap = (x: number) => Math.max(0, Math.min(1, x));
+  return { wheels: one("w"), jacks: one("j"), consistency: cap(one("c") + drill / 2), release: one("r"), drilled: cap(one("d") + drill) };
 }

@@ -11,8 +11,8 @@
  * race (a career round, paddock-race.ts) or from `simulateRound` (a background round, the verify suite).
  */
 import { NEUTRAL_SPEC, type CarPerformanceSpec } from "@/lib/sim/performance-spec";
-import { buildConstructors, buildWeeks, crewOf, PERSONALITY, seeded, teamOfDriver, teamSpec, type Constructor } from "./constructors";
-import type { CrewAttributes } from "@/lib/sim/pit/pit-crew";
+import { buildConstructors, buildWeeks, crewOf, DRILL_KEPT, DRILL_MAX, DRILL_RUNS_PER_ROUND, DRILL_STEP, PERSONALITY, seeded, teamOfDriver, teamSpec, type Constructor } from "./constructors";
+import { crewErrorText, planService, type CrewAttributes, type ServicePlan } from "@/lib/sim/pit/pit-crew";
 import { decideHearing, raceable, reasonsText, verdictLabel, type Evidence, type HearingOutcome, type Precedent } from "./hearing";
 import { partById, PART_CATALOGUE, type Department, type PartTemplate } from "./parts";
 import { baseRulebook, clauseById, rulebookFor, type Rulebook } from "./regulations";
@@ -226,6 +226,31 @@ export function hireStaff(w0: TechWorld, dept: keyof Constructor["staff"]): Acti
   return { world: w, ok: true, message: `New ${dept} lead hired: level ${lv + 1}` };
 }
 
+/**
+ * A practice stop in the garage: the crew runs a four-tyre stop on the race car as it would in the race (the same plan,
+ * from the same attributes the race will use), and the drill counts: each one, up to a few a weekend, adds to the
+ * crew's drill until the next round. Returns the stop's plan for the garage to act out
+ */
+export function practiceStop(w0: TechWorld, salt: string): ActionResult & { plan?: ServicePlan } {
+  const w = clone(w0);
+  const me = player(w);
+  const runs = me.drillRuns ?? 0;
+  const crew = crewOf(me, w.seed);
+  const rng = (() => {
+    let i = 0;
+    return () => seeded(`${w.seed}:${w.season}:${w.round}:practice:${runs}:${salt}:${i++}`);
+  })();
+  const plan = planService(crew, { tyres: true, repairS: 0 }, rng);
+  const error = plan.error ? crewErrorText(plan.error) : null;
+  me.practiceLog = [{ round: w.round, totalS: plan.releaseS, error }, ...(me.practiceLog ?? [])].slice(0, 8);
+  if (runs >= DRILL_RUNS_PER_ROUND) {
+    return { world: w, ok: true, plan, message: `Practice stop ${plan.releaseS.toFixed(2)} s${error ? ` (${error})` : ""}. The crew has drilled enough this weekend.` };
+  }
+  me.drillRuns = runs + 1;
+  me.drill = Math.min(DRILL_MAX, (me.drill ?? 0) + DRILL_STEP);
+  return { world: w, ok: true, plan, message: `Practice stop ${plan.releaseS.toFixed(2)} s${error ? ` (${error})` : ""}. Drill ${Math.round((me.drill / DRILL_MAX) * 100)}%` };
+}
+
 // ── Public timing and rival intelligence ──
 
 /** What the paddock can see of a team's car: its fitted parts plain enough to a camera, and its speed-trap jump */
@@ -388,6 +413,11 @@ export interface RoundResult {
 export function advanceRound(w0: TechWorld, result: RoundResult): TechWorld {
   const w = clone(w0);
   w.round += 1;
+  // The crew's drilling fades between weekends unless it practises again
+  for (const t of w.teams) if (t.player) {
+    t.drill = Math.max(0, (t.drill ?? 0) * DRILL_KEPT);
+    t.drillRuns = 0;
+  }
   const key = `${w.season}:${w.round}`;
   w.roundPoints[key] = {};
   // Points and prize money, per car to its constructor

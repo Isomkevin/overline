@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cx } from "@/components/ui";
 import type { GarageData, GarageLabel, GarageScene } from "@/lib/render/garage-scene";
+import type { ServicePlan } from "@/lib/sim/pit/pit-crew";
 
 const STATIONS: { id: string; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -15,9 +16,23 @@ const STATIONS: { id: string; label: string }[] = [
   { id: "strategy", label: "Strategy" },
   { id: "regulations", label: "Regulations" },
   { id: "tyres", label: "Tyre bay" },
+  { id: "crew", label: "Pit crew" },
 ];
 
-export function GarageView({ data, onPerson }: { data: GarageData; onPerson: (staffId: string) => void }) {
+/**
+ * `practice`: a practice stop to run in the garage (a new `n` starts it); `onPracticeDone` when the crew has cleared away
+ */
+export function GarageView({
+  data,
+  onPerson,
+  practice,
+  onPracticeDone,
+}: {
+  data: GarageData;
+  onPerson: (staffId: string) => void;
+  practice?: { plan: ServicePlan; n: number } | null;
+  onPracticeDone?: () => void;
+}) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<GarageScene | null>(null);
@@ -88,6 +103,19 @@ export function GarageView({ data, onPerson }: { data: GarageData; onPerson: (st
     scene.current?.setData(data);
   }, [data]);
 
+  const doneRef = useRef(onPracticeDone);
+  doneRef.current = onPracticeDone;
+  const [running, setRunning] = useState<ServicePlan | null>(null);
+  useEffect(() => {
+    if (!practice || !scene.current) return;
+    setStation("crew");
+    setRunning(practice.plan);
+    void scene.current.practice(practice.plan).then(() => {
+      setRunning(null);
+      doneRef.current?.();
+    });
+  }, [practice?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (failed) return null;
   return (
     <div ref={wrap} className="relative h-[min(62vh,640px)] min-h-[360px] w-full overflow-hidden rounded-lc-card border border-lc-line bg-[#15171b]">
@@ -109,6 +137,13 @@ export function GarageView({ data, onPerson }: { data: GarageData; onPerson: (st
             <span className="block text-[10px] leading-tight text-white/70">{l.sub}</span>
           </button>
         ))}
+      {running && (
+        <div role="status" className="absolute top-3 left-3 rounded-md border border-white/15 bg-black/70 px-3 py-2 text-white backdrop-blur-sm">
+          <span className="block text-[11px] font-semibold tracking-wide text-white/70 uppercase">Practice stop</span>
+          <span className="lc-data block text-[22px] leading-tight font-bold">{running.releaseS.toFixed(2)} s</span>
+          {running.error && <span className="block text-[11px] text-[#ff8a80]">{running.error.kind.replace("-", " ")}</span>}
+        </div>
+      )}
       <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-1.5 bg-gradient-to-t from-black/75 to-transparent p-3 pt-8">
         {STATIONS.map((st) => (
           <button

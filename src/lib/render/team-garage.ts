@@ -27,6 +27,14 @@ export interface TeamGarageOptions {
   areaLights?: boolean;
   /** The epoxy floor's reflection of the room, the car and the people (a second render of the scene, at half size) */
   reflections?: boolean;
+  /** The room's size (m): the Paddock's own garage is 12 × 15; a race's bay in the pit lane is narrower */
+  width?: number;
+  depth?: number;
+  /** For the race's scene: no lights of its own (the room's surfaces glow a little instead), no shadow casters on the
+   * small parts, so it costs the circuit almost nothing */
+  lite?: boolean;
+  /** The car's stands (off in a race, when the car is out on track) */
+  stands?: boolean;
 }
 
 export interface TeamGarage {
@@ -263,7 +271,8 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   group.name = "team-garage";
   const disposables: { dispose(): void }[] = [];
   const keep = <T extends { dispose(): void }>(x: T) => (disposables.push(x), x);
-  const W = GARAGE_W, D = GARAGE_D, H = GARAGE_H;
+  const W = o.width ?? GARAGE_W, D = o.depth ?? GARAGE_D, H = GARAGE_H;
+  const lite = o.lite === true;
   const team = o.colour;
   const teamC = new THREE.Color(team);
 
@@ -281,12 +290,19 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
     light: keep(new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })),
     worktop: keep(new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.3, metalness: 0.4 })),
   };
+  if (lite) {
+    // no lights of its own: the room lit from within by its own surfaces, as its light panels would
+    for (const m of [mat.floor, mat.wall, mat.white, mat.grey, mat.team, mat.teamGloss, mat.worktop]) {
+      m.emissive.copy(m.color).multiplyScalar(0.28);
+      if (m.map) m.emissiveMap = m.map;
+    }
+  }
   const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, r = 0, ry = 0) => {
     const g = keep(r > 0 ? new RoundedBoxGeometry(w, h, d, 3, r) : new THREE.BoxGeometry(w, h, d));
     const mesh = new THREE.Mesh(g, m);
     mesh.position.set(x, y, z);
     mesh.rotation.y = ry;
-    mesh.castShadow = true;
+    mesh.castShadow = !lite;
     mesh.receiveShadow = true;
     group.add(mesh);
     return mesh;
@@ -298,7 +314,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   floor.position.set(0, 0, 0);
   floor.receiveShadow = true;
   group.add(floor);
-  if (o.reflections) {
+  if (o.reflections && !lite) {
     const refl = new Reflector(keep(new THREE.PlaneGeometry(W, D)), {
       textureWidth: 1024,
       textureHeight: 1024,
@@ -336,12 +352,14 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   // the soffits: white curved-edge boxes down the room, light panels set in their undersides
   const lights: THREE.Vector3[] = [];
   for (const sx of [-1, 1]) {
-    box(3.2, 0.5, D - 1, mat.white, sx * 3.0, H - 0.6, 0, 0.18);
-    for (let k = 0; k < 4; k++) {
-      const z = -D / 2 + 2.2 + k * 3.4;
-      const lp = new THREE.Mesh(keep(new THREE.PlaneGeometry(2.4, 1.1)), mat.light);
+    const sxW = W * 0.25;
+    box(W * 0.267, 0.5, D - 1, mat.white, sx * sxW, H - 0.6, 0, 0.18);
+    const panels = Math.max(2, Math.round((D - 1.6) / 3.4));
+    for (let k = 0; k < panels; k++) {
+      const z = -D / 2 + 2.2 + k * ((D - 4.4) / Math.max(1, panels - 1));
+      const lp = new THREE.Mesh(keep(new THREE.PlaneGeometry(W * 0.2, 1.1)), mat.light);
       lp.rotation.x = Math.PI / 2;
-      lp.position.set(sx * 3.0, H - 0.86, z);
+      lp.position.set(sx * sxW, H - 0.86, z);
       group.add(lp);
       lights.push(lp.position.clone());
     }
@@ -353,7 +371,7 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   strip.position.set(0, H - 0.58, -0.5);
   group.add(strip);
 
-  if (o.areaLights !== false) {
+  if (o.areaLights !== false && !lite) {
     RectAreaLightUniformsLib.init();
     for (const p of lights) {
       const l = new THREE.RectAreaLight(0xfff6ec, 2.6, 2.4, 1.1);
@@ -362,8 +380,8 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
       group.add(l);
     }
   }
-  // soft fill and a shadow-casting key from above the car
-  group.add(new THREE.HemisphereLight(0xf4f6ff, 0x5a5c60, 0.3));
+  // soft fill and a shadow-casting key from above the car (the Paddock's own room only)
+  if (!lite) group.add(new THREE.HemisphereLight(0xf4f6ff, 0x5a5c60, 0.3));
   const key = new THREE.SpotLight(0xffffff, 22, 18, Math.PI / 3.2, 0.7, 1.6);
   key.position.set(0.5, H - 0.7, 1.2);
   key.target.position.set(0, 0, -0.5);
@@ -371,11 +389,11 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   key.shadow.mapSize.set(2048, 2048);
   key.shadow.bias = -0.0004;
   key.shadow.radius = 4;
-  group.add(key, key.target);
+  if (!lite) group.add(key, key.target);
 
   // ── The engineers' run of cabinets down the left side ──
   const leftX = -W / 2 + 0.45;
-  const runZ0 = -D / 2 + 1.2, runZ1 = 3.2;
+  const runZ0 = -D / 2 + 1.2, runZ1 = Math.min(3.2, D / 2 - 3.2);
   for (let z = runZ0; z < runZ1 - 0.5; z += 1.0) {
     box(0.85, 0.92, 0.96, mat.team, leftX + 0.05, 0.46 + 0.04, z + 0.5, 0.02);
     // drawers: lines and long handles
@@ -389,7 +407,8 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
   box(0.25, 2.3, runZ1 - runZ0 + 0.4, mat.white, -W / 2 + 0.13, 2.2, (runZ0 + runZ1) / 2, 0.05);
   const screens: THREE.CanvasTexture[] = [];
   const kinds: ("telemetry" | "timing" | "map")[] = ["timing", "telemetry", "telemetry", "map", "telemetry", "timing"];
-  kinds.forEach((kind, i) => {
+  const fits = Math.max(2, Math.floor((runZ1 - runZ0 - 0.2) / 1.05));
+  kinds.slice(0, fits).forEach((kind, i) => {
     const z = runZ0 + 0.6 + i * 1.05;
     const tex = keep(screenTexture(team, 11 + i * 7, kind));
     screens.push(tex);
@@ -450,9 +469,11 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
 
   // ── The car's stands (the caller sets the car on them): front and rear stands, a spare nose ──
   const carSpot = new THREE.Vector3(0, 0.12, -0.6);
-  box(0.5, 0.12, 0.3, mat.steel, 0, 0.06, carSpot.z + 3.1);
-  box(0.5, 0.12, 0.3, mat.steel, 0, 0.06, carSpot.z - 2.1);
-  box(0.06, 0.12, 0.06, mat.steel, 0, 0.12, carSpot.z + 3.1);
+  if (o.stands !== false) {
+    box(0.5, 0.12, 0.3, mat.steel, 0, 0.06, carSpot.z + 3.1);
+    box(0.5, 0.12, 0.3, mat.steel, 0, 0.06, carSpot.z - 2.1);
+    box(0.06, 0.12, 0.06, mat.steel, 0, 0.12, carSpot.z + 3.1);
+  }
 
   return {
     group,

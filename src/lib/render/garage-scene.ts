@@ -24,6 +24,9 @@ import { createTeamGarage, GARAGE_D, GARAGE_W, type TeamGarage } from "./team-ga
 import { loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import { withBasePath } from "@/lib/base-path";
 import { copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
+import { createPitCrewVisual, type PitCrewVisual } from "./pit-crew-visual";
+import type { ServicePlan } from "@/lib/sim/pit/pit-crew";
+import type { PitBox } from "@/lib/sim/pit/pit-lane";
 
 export interface GarageData {
   colour: string;
@@ -37,6 +40,13 @@ export interface GarageData {
   nextRound?: string;
   /** The people who stand in the garage, by the Paddock's staff ids */
   staff: { id: string; name: string; role: string }[];
+  /** The pit crew: the race's own (its level and drill), its practice stops and the stops it made in races */
+  crew?: {
+    level: number;
+    drill: number;
+    practice: { totalS: number; error: string | null }[];
+    race: { trackId: string; lap: number; stationaryS: number; error: string | null }[];
+  };
 }
 
 export interface GarageStation {
@@ -73,6 +83,7 @@ export const GARAGE_STATIONS: GarageStation[] = [
   { id: "strategy", label: "Strategy", staff: "strategist", from: v3(0.2, 1.6, 2.0), at: v3(-5.4, 1.55, -0.4) },
   { id: "regulations", label: "Regulations", staff: "loophole", from: v3(-1.6, 1.65, -2.4), at: v3(-5.6, 1.2, -4.6) },
   { id: "tyres", label: "Tyre bay", from: v3(2.2, 1.6, -2.6), at: v3(5.8, 0.9, -6.0) },
+  { id: "crew", label: "Pit crew", from: v3(-4.6, 2.3, 5.6), at: v3(0.3, 0.4, -0.8) },
 ];
 
 const pose = (p: Partial<Pose>): Pose => {
@@ -138,6 +149,9 @@ export class GarageScene {
   private readonly people: Person[] = [];
   private readonly picks: THREE.Mesh[] = [];
   private car: THREE.Object3D | null = null;
+  private wheelOff: { car: THREE.Object3D; spare: THREE.Object3D } | null = null;
+  /** A practice stop under way: the race's crew visual acting out the plan on the car, set down off its stands */
+  private practiceRun: { crew: PitCrewVisual; plan: ServicePlan; t: number; box: PitBox; done: () => void } | null = null;
   private data: GarageData;
   private raf = 0;
   private running = false;
@@ -236,6 +250,7 @@ export class GarageScene {
         w.position.set(1.75, 0.36, 2.25);
         w.rotation.set(0, 0.5, 0);
         this.scene.add(w);
+        this.wheelOff = { car: wheel, spare: w };
       }
       this.scene.add(car);
       this.car = car;
@@ -329,6 +344,38 @@ export class GarageScene {
       (d.parts.length ? d.parts : ["Baseline package"]).slice(0, 9).forEach((p, i) => g.fillText(`· ${p}`, 12, 46 + i * 28));
       parts.needsUpdate = true;
     }
+    // the first monitor: the pit crew, its stops in races and in practice
+    const crewMon = mons[0];
+    if (crewMon && d.crew) {
+      const g = ctxOf(crewMon);
+      const c = crewMon.image as HTMLCanvasElement;
+      g.fillStyle = "#0b0e14";
+      g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = d.colour;
+      g.fillRect(0, 0, c.width, 18);
+      g.fillStyle = "#0b0e14";
+      g.font = "bold 12px Inter, Arial, sans-serif";
+      g.fillText(`PIT CREW · LEVEL ${d.crew.level} · DRILL ${Math.round(d.crew.drill * 100)}%`, 8, 13);
+      g.font = "bold 13px Inter, Arial, sans-serif";
+      const rows = [
+        ...d.crew.race.slice(0, 4).map((r) => ({ tag: `RACE L${r.lap}`, s: r.stationaryS, bad: !!r.error })),
+        ...d.crew.practice.slice(0, 4).map((r) => ({ tag: "PRACTICE", s: r.totalS, bad: !!r.error })),
+      ];
+      if (!rows.length) {
+        g.fillStyle = "#8a93a3";
+        g.fillText("No stops yet", 12, 46);
+      }
+      rows.slice(0, 7).forEach((r, i) => {
+        const y = 40 + i * 22;
+        g.fillStyle = "#8a93a3";
+        g.fillText(r.tag, 12, y);
+        g.fillStyle = r.bad ? "#ff5a4f" : "#e6e9ef";
+        g.textAlign = "right";
+        g.fillText(`${r.s.toFixed(2)} s`, c.width - 12, y);
+        g.textAlign = "left";
+      });
+      crewMon.needsUpdate = true;
+    }
     const money = mons[3];
     if (money) {
       const g = ctxOf(money);
@@ -345,6 +392,59 @@ export class GarageScene {
       g.fillText(`${Math.round(d.budgetK).toLocaleString()}k`, 18, 140);
       money.needsUpdate = true;
     }
+  }
+
+  // ── A practice stop ──
+
+  /**
+   * The crew practises a stop on the race car: the car comes down off its stands with all four wheels on, the
+   * garage's mechanics step back, and the race's own pit crew (pit-crew-visual.ts) runs `plan`, the plan the race would
+   * give it, at the race's pace. Resolves when the crew has cleared away
+   */
+  practice(plan: ServicePlan): Promise<void> {
+    return new Promise((resolve) => {
+      this.endPractice();
+      const crew = createPitCrewVisual();
+      this.scene.add(crew.group);
+      const spot = this.garage.carSpot;
+      const box: PitBox = { index: 0, laneM: 0, offsetM: 0, x: spot.x, y: 0, z: spot.z, yawRad: 0 };
+      if (this.car) this.car.position.y = 0.349 - 0.26;
+      if (this.wheelOff) (this.wheelOff.car.visible = true), (this.wheelOff.spare.visible = false);
+      for (const p of this.people) if (!p.staff) p.object.visible = false;
+      this.practiceRun = { crew, plan, t: -1.6, box, done: resolve };
+      this.goTo("crew");
+    });
+  }
+
+  private endPractice(): void {
+    const r = this.practiceRun;
+    if (!r) return;
+    this.practiceRun = null;
+    r.crew.dispose();
+    if (this.car) this.placeCar(this.car);
+    if (this.wheelOff) (this.wheelOff.car.visible = false), (this.wheelOff.spare.visible = true);
+    for (const p of this.people) p.object.visible = true;
+    r.done();
+  }
+
+  private stepPractice(dt: number): void {
+    const r = this.practiceRun;
+    if (!r) return;
+    r.t += dt;
+    const plan = r.plan;
+    const state = r.t < 0 ? "boxing" : r.t < plan.releaseS ? "service" : r.t < plan.releaseS + 1.5 ? "release" : "racing";
+    const entries =
+      r.t < plan.releaseS + 1.5
+        ? [{ key: "PRACTICE", box: r.box, state: state as "service", plan: r.t >= 0 ? plan : null, elapsedS: Math.max(0, r.t), colour: this.data.colour, compound: "soft", garageSide: 1 as const }]
+        : [];
+    r.crew.update(entries, dt);
+    // the car rises on the jacks while they are under it
+    if (this.car && r.t >= 0) {
+      const up = r.t >= plan.jackUpS && r.t < plan.jackDownS;
+      const target = 0.349 - 0.26 + (up ? 0.07 : 0);
+      this.car.position.y += (target - this.car.position.y) * Math.min(1, dt * 14);
+    }
+    if (r.t > plan.releaseS + 5) this.endPractice();
   }
 
   // ── The camera ──
@@ -539,11 +639,13 @@ export class GarageScene {
       p.now.lean += Math.sin(this.time * 1.7 + p.phase) * 0.012;
       p.rig.apply(p.now, p.grip);
     }
+    this.stepPractice(dt);
     this.garage.update(this.time);
     this.composer.render(dt);
   }
 
   dispose(): void {
+    this.endPractice();
     this.disposed = true;
     this.stop();
     for (const f of this.cleanup) f();

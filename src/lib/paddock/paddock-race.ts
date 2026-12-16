@@ -60,6 +60,8 @@ export interface PaddockBrief {
   parts: { name: string; grey: boolean }[];
   /** Engineer mode: the AI driver has the car from the lights; the player watches and calls the pit wall */
   engineerMode: boolean;
+  /** The player's team as the Paddock has it: its name, colour and number, for the crew's kit and the race's garage */
+  team?: { name: string; colour: string; number: string };
 }
 
 /** The active career's id, or null (no career: the race isn't a career round) */
@@ -147,6 +149,7 @@ export function paddockBrief(trackId: string, careerId = activeCareerId(), grid?
     crewsById: crews?.crewsById,
     parts: (me?.fitted ?? []).map((id) => partById(id)).filter((p) => !!p).map((p) => ({ name: p!.name, grey: compliance(book!, p!).status === "grey" })),
     engineerMode: s?.engineerMode === true,
+    team: me ? { name: me.name, colour: me.colour, number: "01" } : undefined,
   };
 }
 

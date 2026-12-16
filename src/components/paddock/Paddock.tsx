@@ -39,7 +39,11 @@ import { TechPanel, type TechActions } from "./TechPanel";
 import { GarageView } from "./GarageView";
 import type { GarageData } from "@/lib/render/garage-scene";
 import { TECH_KEY, demoRound, loadDemoTech, loadTech, resetTech, saveTech, type SavedWorld } from "@/lib/paddock/tech/store";
-import { commission, defend, fitPart, hireStaff, protest, unfitPart, type ActionResult } from "@/lib/paddock/tech/world";
+import { commission, defend, fitPart, hireStaff, practiceStop, protest, STAFF_HIRE_K, unfitPart, type ActionResult } from "@/lib/paddock/tech/world";
+import { PitCrewCard } from "./PitCrewCard";
+import { raceStops, type LoggedStop } from "@/lib/paddock/pit-log";
+import { crewOf, DRILL_MAX, DRILL_RUNS_PER_ROUND } from "@/lib/paddock/tech/constructors";
+import type { ServicePlan } from "@/lib/sim/pit/pit-crew";
 import { techSummary } from "@/lib/paddock/tech/summary";
 import { teamSpec } from "@/lib/paddock/tech/constructors";
 import { combineSpecs } from "@/lib/sim/performance-spec";
@@ -277,6 +281,24 @@ export function Paddock() {
 
   // The garage's data: the team's colour and the championship from the technical world, the parts on the car, the
   // Paddock's people (render/garage-scene.ts)
+  // The pit crew: the race's own numbers, its practice in the garage, its stops in the career's races
+  const [practice, setPractice] = useState<{ plan: ServicePlan; n: number } | null>(null);
+  const [practising, setPractising] = useState(false);
+  const [stops, setStops] = useState<LoggedStop[]>([]);
+  useEffect(() => setStops(raceStops(ctx?.grid?.careerId ?? null)), [ctx?.grid?.careerId]);
+  const runPractice = () => {
+    let plan: ServicePlan | undefined;
+    act((w) => {
+      const r = practiceStop(w, String(Date.now()));
+      plan = r.plan;
+      return r;
+    }, "Pit crew");
+    if (plan) {
+      setPractising(true);
+      setPractice((p) => ({ plan: plan!, n: (p?.n ?? 0) + 1 }));
+    }
+  };
+
   const garageData = useMemo<GarageData | null>(() => {
     if (!ctx || !save || !world) return null;
     const me = world.teams.find((t) => t.player);
@@ -291,8 +313,16 @@ export function Paddock() {
       parts: (me?.fitted ?? []).map((id) => partById(id)?.name ?? id),
       nextRound: ctx.nextRound?.circuit,
       staff: (["td", "strategist", "loophole"] as StaffId[]).map((id) => ({ id, name: STAFF[id].name, role: STAFF[id].role })),
+      crew: me
+        ? {
+            level: me.staff.pitcrew,
+            drill: (me.drill ?? 0) / DRILL_MAX,
+            practice: me.practiceLog ?? [],
+            race: stops,
+          }
+        : undefined,
     };
-  }, [ctx, save, world]);
+  }, [ctx, save, world, stops]);
 
   if (!ctx || !save)
     return (
@@ -332,7 +362,26 @@ export function Paddock() {
           </div>
         </header>
 
-        {garageData && <GarageView data={garageData} onPerson={(id) => setActive(id as StaffId)} />}
+        {garageData && <GarageView data={garageData} onPerson={(id) => setActive(id as StaffId)} practice={practice} onPracticeDone={() => setPractising(false)} />}
+        {world &&
+          (() => {
+            const me = world.teams.find((t) => t.player);
+            if (!me) return null;
+            return (
+              <PitCrewCard
+                level={me.staff.pitcrew}
+                crew={crewOf(me, world.seed)}
+                drill={(me.drill ?? 0) / DRILL_MAX}
+                runsLeft={Math.max(0, DRILL_RUNS_PER_ROUND - (me.drillRuns ?? 0))}
+                hireCostK={me.staff.pitcrew >= 5 ? null : STAFF_HIRE_K(me.staff.pitcrew)}
+                practice={me.practiceLog ?? []}
+                race={stops}
+                busy={practising}
+                onPractice={runPractice}
+                onHire={() => act((w) => hireStaff(w, "pitcrew"), "Staff")}
+              />
+            );
+          })()}
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat label="Championship" value={`P${ctx.championship.position}`} sub={`${ctx.championship.points} pts · top ${ctx.championship.promotionTop} promoted`} />
