@@ -123,8 +123,9 @@ for (const id of ids) {
   const track = getActiveTrackData(1200);
   const L = track.totalLengthM;
   const lane = track.pitLane;
-  // Overline's generated circuits (src/lib/trackgen) have no pit lane by design (`pitLane: { none: true }`)
-  if (NO_PIT_LANE.has(id) || id.startsWith("gen_")) {
+  // Overline's generated circuits (src/lib/trackgen) have their own pit lane, along the main straight, and are checked
+  // as every other circuit's is; one whose straight is too short for ten boxes has none (`pitLane: { none: true }`)
+  if (NO_PIT_LANE.has(id)) {
     if (lane) fail(id, `expected no pit lane, got one of ${lane.rejoinM - lane.leaveM} m`);
     else console.log(`ok    ${id}: no pit lane`);
     continue;

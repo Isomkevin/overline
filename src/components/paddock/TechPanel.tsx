@@ -191,8 +191,8 @@ export function TechPanel({ world, budgetK, actions, tests, demo }: { world: Tec
                 <span className="pd-label">Departments</span>
                 {(Object.keys(me.staff) as (keyof typeof me.staff)[]).map((d) => (
                   <div key={d} className="flex items-center gap-2">
-                    <span className="w-24 shrink-0 text-[12px] font-semibold capitalize text-lc-fog">{d}</span>
-                    <Meter label={d} value={me.staff[d] / 5} detail={`L${me.staff[d]}`} labelClassName="sr-only w-0" className="min-w-0 flex-1" />
+                    <span className="w-24 shrink-0 text-[12px] font-semibold capitalize text-lc-fog">{d === "pitcrew" ? "pit crew" : d}</span>
+                    <Meter label={d === "pitcrew" ? "pit crew" : d} value={me.staff[d] / 5} detail={`L${me.staff[d]}`} labelClassName="sr-only w-0" className="min-w-0 flex-1" />
                     <Button size="sm" variant="ghost" onClick={() => actions.hire(d)} disabledReason={me.staff[d] >= 5 ? "The best" : STAFF_HIRE_K(me.staff[d]) > budgetK ? "Over budget" : undefined}>
                       Hire {fmtK(STAFF_HIRE_K(me.staff[d]))}
                     </Button>
