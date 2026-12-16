@@ -35,8 +35,12 @@ function hash(s: string): number {
   return h >>> 0;
 }
 
-/** The land a generated circuit stands in */
+/** The land a generated circuit stands in (`?biome=highland` in the address shows a circuit in another, to compare) */
 export function circuitBiome(id: string): CircuitBiome {
+  if (typeof window !== "undefined" && typeof window.location?.search === "string") {
+    const asked = new URLSearchParams(window.location.search).get("biome");
+    if (asked && (BIOMES as string[]).includes(asked)) return asked as CircuitBiome;
+  }
   return BIOMES[hash(`biome:${id}`) % BIOMES.length];
 }
 

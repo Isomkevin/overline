@@ -10226,6 +10226,18 @@ export class DriveSession {
           startupMonitor?.begin();
           // The sun's cached static shadows: this view (not triple screens) and the player's car, which casts only into
           // the cascades its shadow reaches (a trackside camera can see it far off)
+          // `?profile`: a free camera for the land's pictures (window.__lcFreeCam = { pos: [x,y,z], look: [x,y,z] })
+          if (profiling) {
+            // `rel`: both points from where the game's camera stood when it was set
+            const fc = (window as unknown as { __lcFreeCam?: { pos: number[]; look: number[]; rel?: boolean; base?: number[] } }).__lcFreeCam;
+            if (fc) {
+              if (fc.rel && !fc.base) fc.base = [camera.position.x, camera.position.y, camera.position.z];
+              const b = fc.rel && fc.base ? fc.base : [0, 0, 0];
+              camera.position.set(b[0] + fc.pos[0], b[1] + fc.pos[1], b[2] + fc.pos[2]);
+              camera.lookAt(b[0] + fc.look[0], b[1] + fc.look[1], b[2] + fc.look[2]);
+              camera.updateMatrixWorld();
+            }
+          }
           staticShadowFrame.armedFor = screensNow ? null : camera;
           staticShadowFrame.mover = carRig.root;
           trackState.render(renderer, drawDtS);

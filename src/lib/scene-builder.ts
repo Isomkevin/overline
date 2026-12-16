@@ -1331,20 +1331,21 @@ export function buildCircuitScene(
       fallbackGroup.add(groundMesh);
     }
     // Overline: grandstands, a pit building and woods round a circuit with no model of its own (visual only)
-    fallbackGroup.add(
-      buildProceduralVenue({
-        id: track.id ?? `${track.totalLengthM}`,
-        samples,
-        totalLengthM: track.totalLengthM,
-        wallOuterAt,
-        groundY: minY - 0.14,
-        groundAt,
-        avoid,
-        startS: pole && Number.isFinite(pole.s) ? pole.s : 0,
-        light: mobileClassGpu(),
-        pitLane: track.pitLane ?? undefined,
-      })
-    );
+    const venue = buildProceduralVenue({
+      id: track.id ?? `${track.totalLengthM}`,
+      samples,
+      totalLengthM: track.totalLengthM,
+      wallOuterAt,
+      groundY: minY - 0.14,
+      groundAt,
+      avoid,
+      startS: pole && Number.isFinite(pole.s) ? pole.s : 0,
+      light: mobileClassGpu(),
+      pitLane: track.pitLane ?? undefined,
+    });
+    fallbackGroup.add(venue);
+    // the land's woods, clear of the venue's buildings
+    generatedLand?.plant(venue.userData.footprints as { x: number; z: number; r: number }[] | undefined);
 
     const bPositions: number[] = [];
     const bNormals: number[] = [];

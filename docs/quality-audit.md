@@ -271,16 +271,19 @@ without AI, offline and off, and holds for the engineer's radio.
 | System | Changed scores | Why |
 |---|---|---|
 | Pit stop (race) | Visual 5→6, animation 4→5, gameplay 7→8, integration 7→8 | Nose change, sounds, clearance, plan and decisions from the Paddock |
-| Pit crew and people | Animation 4→6, visual 5→6 | No clipping, measured; a spring under every pose (weight, overshoot, settle); breathing, weight shifts and a stance of its own for each; they watch the car in and out; the gun's rattle, the jack man's heave, the tyre men taking the weight; the gun in the gunner's hand |
+| Pit crew and people | Animation 4→6, visual 5→7 (gloves and boots) | No clipping, measured; a spring under every pose (weight, overshoot, settle); breathing, weight shifts and a stance of its own for each; they watch the car in and out; the gun's rattle, the jack man's heave, the tyre men taking the weight; the gun in the gunner's hand |
 | Pit equipment (new row) | Visual 4→6 | A modern wheel gun (grip, D-handle, collar, hex socket), its hose hanging from an air gantry over the box out to the garage front |
 | Team kits and creator skin packs (new) | Gameplay 6, UX 7, integration 8, modding 8 | Six original kits, packages' kits (`kits` in mod.json), the player's own made in the Paddock, exported as a package or published for review; crew and garage, Paddock and race |
-| Generated circuits | Environment 3→4, gameplay 6→7, polish 4→5 | Flow gate, landscapes |
+| Generated circuits | Environment 3→6, gameplay 6→7, polish 4→6 | Flow gate, landscapes; each biome's own flora (conifer forests on the highlands, mixed woods, palms by the water, boulders and scrub in the arid lands), near and far models per tile, a drawing budget, the far woods in the land's colour, snow on high ridges, nothing under the venue's buildings |
 | Paddock management | Gameplay 6→7, integration 6→8 | One budget, plan executed, pit-wall decisions |
 | Broadcast and cameras | Polish 5→6 | Commentary, pit shots |
-| Race commentary (new) | Gameplay 7, simulation 8, UX 7, integration 8, performance 8, polish 6→7, audio 5→7 | Kokoro voices on the player's computer, a speech server or the cloud; no repeated words; swaps called as swaps |
+| Race commentary (new) | Gameplay 7, simulation 8, UX 7, integration 8, performance 8, polish 6→7, audio 5→7 (8 with a GPU or the cloud) | Kokoro voices on the player's computer, a speech server or the cloud; no repeated words; swaps called as swaps |
 
-Nothing passes the release gate yet. The weakest dimensions are still the people's animation, the generated circuits'
-environments, and the commentary's voices on machines without a GPU.
+Nothing passes the release gate yet (8 in every dimension). Third pass, 16 December: the commentary picks its voice by
+what the computer can do (Automatic: Kokoro, else Overline Cloud, else the best browser voice) and starts lines a
+sentence at a time; the crew wear gloves and boots; each generated circuit's land grows its biome's own flora. The
+weakest dimensions now: the people's faces and motion up close (6), the generated circuits' environments (6), and the
+browser-voice fallback on a computer with neither a GPU nor a cloud connection.
 
 Backlog noted: commentary and the engineer are English only. Other languages need their own line library, voices and
 name pronunciation, not a translation.

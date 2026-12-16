@@ -710,6 +710,8 @@ export function buildProceduralVenue(o: ProceduralVenueOptions): THREE.Group {
     if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
   }
   group.userData.colliders = colliders;
+  // the buildings' ground, for the land's flora to keep clear of (procedural-terrain.ts `plant`)
+  group.userData.footprints = footprints;
   group.updateMatrixWorld(true);
   return group;
 }

@@ -103,6 +103,36 @@ export interface SuitColours {
 /** A team colour's suit: the colour, dark panels, white trim (as a crew was always dressed) */
 export const suitOf = (colour: string): SuitColours => ({ primary: colour, secondary: DARK_HEX, tertiary: WHITE_HEX, helmet: colour });
 
+/**
+ * Gloves and boots: the suit's hands and feet darkened to black race gloves and boots, by how much each vertex follows the wrist, palm and finger
+ * bones (a soft cuff where the wrist's weight fades up the forearm). Kept on the geometry, made once per model
+ */
+function gloveShade(mesh: THREE.SkinnedMesh): boolean {
+  const geo = mesh.geometry as THREE.BufferGeometry;
+  if (geo.userData.gloves !== undefined) return geo.userData.gloves as boolean;
+  const idx = geo.getAttribute("skinIndex");
+  const wgt = geo.getAttribute("skinWeight");
+  const bones = mesh.skeleton?.bones ?? [];
+  if (!idx || !wgt || !bones.length) return (geo.userData.gloves = false);
+  // the hands (gloves) and the feet (boots)
+  const hand = bones.map((b) => /wrist|finger|metacarpal|hand|thumb|foot|toe/i.test(b.name));
+  if (!hand.some(Boolean)) return (geo.userData.gloves = false);
+  const n = idx.count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    let w = 0;
+    for (let k = 0; k < 4; k++) if (hand[idx.getComponent(i, k)]) w += wgt.getComponent(i, k);
+    // full weight on the hand bones: a glove; a soft step at the cuff
+    const g = Math.min(1, Math.max(0, (w - 0.35) / 0.4));
+    const v = 1 - g * 0.9;
+    col[i * 3] = v;
+    col[i * 3 + 1] = v;
+    col[i * 3 + 2] = v * 1.02;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  return (geo.userData.gloves = true);
+}
+
 /** Dresses a person model (or a clone) in a team's colours, or a team kit's */
 export function teamClothes(person: THREE.Object3D, colourOrKit: string | SuitColours, skinTone = 1): void {
   const kit = typeof colourOrKit === "string" ? suitOf(colourOrKit) : colourOrKit;
@@ -119,6 +149,7 @@ export function teamClothes(person: THREE.Object3D, colourOrKit: string | SuitCo
       own.normalScale = new THREE.Vector2(0.35, 0.35);
       own.roughness = 0.78;
       own.metalness = 0;
+      if ((m as THREE.SkinnedMesh).isSkinnedMesh && gloveShade(m as THREE.SkinnedMesh)) own.vertexColors = true;
       m.material = own;
     } else if (mat.name === "helmet") {
       const own = mat.clone();
