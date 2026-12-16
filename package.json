@@ -36,7 +36,9 @@
     "i18n:status": "node --import tsx scripts/i18n/status.ts",
     "i18n:missing": "node --import tsx scripts/i18n/missing.ts",
     "i18n:merge": "node --import tsx scripts/i18n/merge.ts",
-    "i18n:add": "node --import tsx scripts/i18n/add-locale.ts"
+    "i18n:add": "node --import tsx scripts/i18n/add-locale.ts",
+    "graphify": "graphify extract . --code-only --no-cluster && graphify cluster-only . --no-label --no-viz",
+    "graphify:update": "graphify update ."
   },
   "dependencies": {
     "@formatjs/icu-messageformat-parser": "3.5.23",

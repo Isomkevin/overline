@@ -1,0 +1,22 @@
+# Data and generated assets. They are not the program structure, and indexing
+# them makes every graph query larger.
+
+# Generated circuits, car media, and hosted content
+public/tracks/
+public/cars/
+public/gt3/
+public/lc26/
+public/music/
+public/mods/
+public/open-content.json
+
+# Locale catalogs (the loaders in src/i18n stay in the graph)
+src/i18n/messages/
+src/i18n/glossary/
+src/i18n/notes/
+
+# Local fixtures
+test-content/
+
+# Packaged bundles
+*.bundle

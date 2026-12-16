@@ -46,6 +46,25 @@ __pycache__/
 /launcher/dist/
 /launcher/rsrc_*.syso
 
+# Graphify AST cache and the graph itself (~34MB, rebuilt by `npm run graphify`).
+/graphify-out/cache/
+/graphify-out/graph.json
+/graphify-out/GRAPH_REPORT.md
+/graphify-out/manifest.json
+/graphify-out/.graphify_analysis.json
+/graphify-out/.graphify_partition_cache.json
+/graphify-out/.graphify_labels.json
+/graphify-out/.graphify_labels.json.sig
+/graphify-out/.graphify_python
+/graphify-out/.graphify_detect.json
+/graphify-out/.graphify_root
+/graphify-out/.graphify_analysis.json
+/graphify-out/memory/
+/graphify-out/reflections/
+/graphify-out/graph.html
+/graphify-out/GRAPH_TREE.html
+/graphify-out/wiki/
+
 # Local notes & scratch dumps
 HANDOFF.md
 HANDOFF-*.md

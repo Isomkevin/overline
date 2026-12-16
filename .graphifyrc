@@ -1,0 +1,3 @@
+# Caps what `graphify query` prints. Explicit --budget / --depth still override these.
+query_budget=2000
+query_depth=2
