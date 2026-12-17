@@ -73,6 +73,7 @@ import { clampFov } from "@/lib/settings/player-settings";
 import { PHONE_HUD_PARTS, layoutMoved, withLayoutParts } from "@/lib/settings/hud-parts";
 import { useSettingsEnv } from "../env";
 import { SettingsCard } from "../fields";
+import { RenderNodeCard } from "../RenderNodeCard";
 import { HUD_TOUCH_NOTE, HudLayoutPicker } from "../HudLayoutPicker";
 
 /** The HUD layout card: every layout as a picture, one tap to choose (the same picker as the pause menu and setup) */
@@ -102,6 +103,7 @@ export function GraphicsTab() {
   // Ultra's upscaling is Ultra's own (WebGPU's temporal resolve): the row shows only while Ultra is chosen
   const ultraChosen = env.settings.graphics.quality === "ultra" && env.ultraAvailable;
   return (
+    <>
     <SettingsCard
       title={tx("title")}
       before={<RendererStatusRow />}
@@ -134,6 +136,8 @@ export function GraphicsTab() {
         </Button>
       </SettingRow>
     </SettingsCard>
+    <RenderNodeCard />
+    </>
   );
 }
 

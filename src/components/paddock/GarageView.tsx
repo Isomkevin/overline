@@ -76,6 +76,9 @@ export function GarageView({
           onScreen: (id) => setWatching(id),
         });
         scene.current = s;
+        // with an Overline Node paired, the room is lit by its own captured light (render/garage-scene useEnvironment)
+        const lit = s;
+        void import("@/lib/node/garage-light").then(({ garageLightFromNode }) => garageLightFromNode(dataRef.current, (hdr) => (alive ? lit.useEnvironment(hdr) : Promise.resolve())));
         const size = () => {
           const r = wrap.current!.getBoundingClientRect();
           s!.resize(Math.max(1, r.width), Math.max(1, r.height));

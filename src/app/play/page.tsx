@@ -3,6 +3,7 @@ import { TrackGate } from "@/components/TrackGate";
 import { AccountDialogs } from "@/components/account/AccountDialogs";
 import { OfficialSiteGate } from "@/components/OfficialSiteGate";
 import { NoBrowserTranslate } from "@/components/NoBrowserTranslate";
+import { StreamHost } from "@/components/node/StreamHost";
 import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -17,6 +18,8 @@ export default function PlayPage() {
   return (
     <main translate="no" className="h-dvh w-screen overflow-hidden bg-lc-void">
       <NoBrowserTranslate />
+      {/* Only when an Overline Node opened the page to stream it (?streamhost=): sends its picture and sound */}
+      <StreamHost />
       {/* Read by screen readers and search engines; the game itself draws to a canvas */}
       <h1 className="sr-only">Play Overline: free open-source racing simulator in your browser</h1>
       <p className="sr-only">{SITE_DESCRIPTION}</p>

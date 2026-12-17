@@ -1,9 +1,10 @@
 /** The booth's voice settings and Kokoro's voice list: no imports, so the settings module stays light */
 /**
- * `auto`: Kokoro on this computer when it can make lines faster than they are said, else Overline Cloud's voices when
- * connected, else the best voice the browser has
+ * `auto`: a paired Overline Node's Kokoro when one is ready, else Kokoro on this computer when it can make lines faster
+ * than they are said, else Overline Cloud's voices when connected, else the best voice the browser has. `node`: the
+ * paired Overline Node only (Settings > Display > Render node)
  */
-export type VoiceEngineId = "auto" | "kokoro" | "server" | "cloud" | "browser";
+export type VoiceEngineId = "auto" | "kokoro" | "node" | "server" | "cloud" | "browser";
 
 export interface VoiceSettings {
   engine: VoiceEngineId;

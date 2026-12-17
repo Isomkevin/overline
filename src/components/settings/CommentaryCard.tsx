@@ -125,6 +125,7 @@ export function CommentaryCard() {
                 [
                   ["auto", "Automatic (best this computer can do)"],
                   ["kokoro", "Kokoro (on this computer)"],
+                  ["node", "Overline Node"],
                   ["server", "Local speech server"],
                   ["cloud", "Overline Cloud"],
                   ["browser", "Browser (basic)"],
@@ -135,6 +136,11 @@ export function CommentaryCard() {
                 </button>
               ))}
             </div>
+            {voice.engine === "node" && (
+              <p className="text-white/50">
+                Kokoro's voices made on your paired Overline Node, a machine with a GPU. Pair one in Settings, Display, Render node.
+              </p>
+            )}
             {voice.engine === "server" && (
               <label className="flex items-center gap-2">
                 <span className="w-40 text-white/70">Server address</span>

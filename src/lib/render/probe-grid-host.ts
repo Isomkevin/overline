@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { PROBES } from "./lighting-look";
+import { packProbeJob, probeJobKey, unpack } from "../node/pack";
+import { runJob } from "../node/node-client";
 import {
   bounceSteps,
   coversSky,
@@ -57,7 +59,7 @@ export class ProbeGrid {
   baked = false;
   stats: ProbeBakeStats | null = null;
   /** ms from start to ready, the worker's own ms, the main thread's idle slices and car sweeps (filled in by the session) */
-  timing = { bakeMs: 0, workerMs: 0, slices: 0, maxSliceMs: 0, carSweeps: 0, resuns: 0, resunWorkerMs: 0 };
+  timing = { bakeMs: 0, workerMs: 0, slices: 0, maxSliceMs: 0, carSweeps: 0, resuns: 0, resunWorkerMs: 0, node: "" as "" | "cached" | "baked" };
   private fade = 0;
   private enabled = true;
 
@@ -283,6 +285,32 @@ export class ProbeGrid {
       const request: ProbeWorkerRequest = { kind: "bake", job, keep: followSun };
       worker.postMessage(request, transfer);
     });
+  }
+
+  /**
+   * Bakes a prepared job on the paired Overline Node (the same bake, on its cores, kept there under the circuit's key so
+   * the next load is instant); resolves once the grid holds it. The job's arrays stay this thread's, so a failure can
+   * still bake it in a worker. Only for a bake that doesn't follow the sun (the record stays on the node).
+   */
+  async bakeOnNode(job: ProbeBakeJob, sunDir: THREE.Vector3, build = ""): Promise<ProbeBakeStats> {
+    job.sun = [sunDir.x, sunDir.y, sunDir.z];
+    const key = probeJobKey(job, build);
+    const { job: done, file } = await runJob("bake.probes", packProbeJob(job), key, undefined, 15 * 60000);
+    const { meta, arrays } = unpack(file);
+    const m = meta as { stats: ProbeBakeStats; ms: number };
+    const result: ProbeBakeResult = {
+      a: arrays.a as Float32Array,
+      b: arrays.b as Float32Array,
+      aHalf: arrays.aHalf as Uint16Array,
+      bHalf: arrays.bHalf as Uint16Array,
+      stats: m.stats,
+      ms: m.ms,
+    };
+    const n = this.layout.nx * this.layout.nz;
+    if (result.b.length < n * 4 || result.a.length !== this.data.a.length) throw new Error("the node's bake is for another grid");
+    this.timing.node = done.cached ? "cached" : "baked";
+    this.land(result, sunDir, false);
+    return result.stats;
   }
 
   private worker: Worker | null = null;
