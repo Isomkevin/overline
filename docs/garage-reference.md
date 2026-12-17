@@ -19,8 +19,18 @@ press's own guides to the garage (sources at the end).
 | The engineers' workstation (some teams in the centre, some along a wall) | Along the left wall, as some teams do |
 | Everyone on the team radio | The engineers and mechanics wear headsets with a boom mic |
 
-Not built yet: the composite workshop and the lubricant lab, the fuel bowser, the car's own tyre blankets while it
-sits on its stands.
+Also built, from the same guides:
+
+| In a real garage | In Overline's garage |
+|---|---|
+| The kit in use | Mechanics hold wheel guns on the coiled air lines (the hose follows the gun), the technical director carries a tablet on the car's umbilical channels, the tyre technician carries a tyre in its blanket, the umbilical's link light flickers with the data, the fans turn, the driver's monitor shows the session |
+| The fuel rig | A cart with its steel tank, pump and meter (a live screen), extinguisher and hose reel; the earth lead clipped to the car; the fuel technician with the nozzle |
+| Tyre blankets on the car | Blankets on the three wheels on the car (the fourth is off, its hub worked on), each cabled to the controller at the racks, whose screen shows each blanket's temperatures |
+| The composite workshop | The curing oven with its cure cycle on its panel and a beacon while it cures, the pre-preg freezer, the cutting table with its mat, a sheet of carbon cloth and a template, racks of cloth and release film, an endplate under a vacuum bag with its pump and gauge, the dust extraction arm, a shadow board of tools, respirators, a technician at the bench |
+| The oil-analysis lab | The spectrometer and its screen (wear metals in ppm against their limits), racks of sample bottles, a microscope, a centrifuge, a fume cupboard, a lab fridge of samples, a technician at the bench |
+| The engineers' screens | A video wall of ten panels over the engineering run under a lit header, pairs of desk monitors, the wall's glow on the room; every screen in the garage live, and a click on one opens it full size, view only |
+
+Not built yet: the guests' hospitality beyond the garage, the trucks and the paddock outside.
 
 Sources:
 - [Insider's guide: What happens in an F1 garage? (Motorsport.com)](https://www.motorsport.com/f1/news/how-does-f1-garage-work/8229824/)
