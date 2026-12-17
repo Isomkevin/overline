@@ -19,6 +19,8 @@ const STATIONS: { id: string; label: string }[] = [
   { id: "crew", label: "Pit crew" },
   { id: "guests", label: "Guests" },
   { id: "back", label: "Back rooms" },
+  { id: "composites", label: "Composites" },
+  { id: "lab", label: "Oil lab" },
 ];
 
 /**

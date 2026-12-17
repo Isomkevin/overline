@@ -314,5 +314,11 @@ Sixth pass, 17 December: the back of the garage (engine room, data room, kitchen
 through the opening in the back wall, walkable and a station of its own; the guests' viewing area under the big screen,
 a station of its own; the floor's glare tamed (a little rougher, the key light softer), the gantry's bars softer.
 
+Seventh pass, 17 December: the kit in use (guns on the air lines in the mechanics' hands, the TD's tablet on the
+umbilical, the fuel rig and its technician, blankets on the car, the umbilical's link light); the composite workshop
+and the oil-analysis lab, each with its technician; every screen live (`garage-screens.ts`: a drawer per kind of work)
+and open full size on a click, view only; the engineering wall as a video wall; the Paddock's interface opened over
+the live garage from its engineers ("Open the Paddock", or a click on a person), the garage at work faintly behind it.
+
 Backlog noted: commentary and the engineer are English only. Other languages need their own line library, voices and
 name pronunciation, not a translation.

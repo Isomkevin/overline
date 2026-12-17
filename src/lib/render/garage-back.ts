@@ -23,7 +23,7 @@ export interface GarageBackOptions {
   W: number;
   D: number;
   keep: <T extends { dispose(): void }>(x: T) => T;
-  mats: { dark: THREE.Material; steel: THREE.Material; white: THREE.Material; team: THREE.Material; light: THREE.Material; handle: THREE.Material };
+  mats: { dark: THREE.Material; steel: THREE.Material; white: THREE.Material; team: THREE.Material; light: THREE.Material; handle: THREE.Material; red?: THREE.Material };
   doorway: { x: number; w: number; h: number };
   areaLights: boolean;
   screen: (kind: ScreenKind, title: string, owner: string) => THREE.CanvasTexture;
@@ -31,7 +31,9 @@ export interface GarageBackOptions {
 }
 
 /** The back area's depth behind the back wall, and its height */
-export const BACK_DEPTH = 4.8;
+export const BACK_DEPTH = 8.6;
+/** The hall's far side: the partition to the composite workshop and the oil lab */
+export const HALL_DEPTH = 4.8;
 export const BACK_H = 3.0;
 
 /**
@@ -43,6 +45,11 @@ export function backWalk(doorX: number, W: number): [number, number, number, num
   return [
     [doorX - 0.55, doorX + 0.75, -3.0, 0.4],
     [-W / 2 + 0.5, W / 2 - 1.3, -4.45, -2.85],
+    // the composite workshop's door and floor, the oil lab's door and floor
+    [-1.2, -0.45, -5.4, -4.2],
+    [-5.4, -0.3, -7.9, -5.3],
+    [1.3, 1.95, -5.4, -4.2],
+    [0.7, 3.3, -7.9, -5.3],
   ];
 }
 
@@ -67,10 +74,11 @@ function sign(text: string, w: number, h: number, bg = "#16181d", fg = "#f2f3f5"
   return t;
 }
 
-export function buildGarageBack(o: GarageBackOptions): void {
+export function buildGarageBack(o: GarageBackOptions): { update(t: number): void } {
   const { group, W, D, keep, mats, doorway } = o;
   const back = -D / 2;
   const zB = back - BACK_DEPTH;
+  const hallFar = back - HALL_DEPTH;
   const canDraw = typeof document !== "undefined";
   const add = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = group) => {
     const mesh = new THREE.Mesh(keep(g), m);
@@ -118,9 +126,9 @@ export function buildGarageBack(o: GarageBackOptions): void {
   const lightAt: THREE.Vector3[] = [];
   for (const [x, z] of [
     [doorway.x, back - 1.4],
-    [-3.6, zB + 0.9],
-    [0, zB + 0.9],
-    [3.6, zB + 0.9],
+    [-3.6, hallFar + 0.9],
+    [0, hallFar + 0.9],
+    [3.6, hallFar + 0.9],
     [-3.6, back - 1.3],
     [0.8, back - 1.3],
   ]) {
@@ -148,7 +156,7 @@ export function buildGarageBack(o: GarageBackOptions): void {
   roomFloor(-3.41, -1.03, 0x2b2e35, 0.95);
   roomFloor(-0.97, doorway.x - doorway.w / 2 - 0.15, 0xc3c7cd, 0.25);
   // a team-colour stripe along the hall's far wall, above the bins
-  box(W - 0.2, 0.12, 0.02, mats.team, 0, 2.15, zB + 0.012);
+  // (the stripe runs along the hall's far side: see the partition below)
   const part = (x0: number, x1: number, z0: number, z1: number, m: THREE.Material = mats.white) => box(Math.max(0.06, x1 - x0), 2.6, Math.max(0.06, z1 - z0), m, (x0 + x1) / 2, 1.3, (z0 + z1) / 2);
   // the corridor's walls: on its left the engine room's glass, on its right the spares
   const engX0 = -1.0, engX1 = dx0 - 0.12;
@@ -256,10 +264,226 @@ export function buildGarageBack(o: GarageBackOptions): void {
   for (let k = 0; k < 12; k++) {
     const x = -W / 2 + 0.6 + k * 0.85;
     if (x > W / 2 - 1.5) break;
-    box(0.04, 1.6, 0.5, mats.steel, x - 0.38, 0.8, zB + 0.3);
-    for (let j = 0; j < 3; j++) box(0.66, 0.3, 0.42, keep(new THREE.MeshStandardMaterial({ color: j === 1 ? 0x2a5fa8 : 0x30343b, roughness: 0.7 })), x, 0.25 + j * 0.5, zB + 0.3);
+    if (x < 3.7) continue; // the bins stand beside the lab, along the hall
+    box(0.04, 1.6, 0.5, mats.steel, x - 0.38, 0.8, hallFar + 0.3);
+    for (let j = 0; j < 3; j++) box(0.66, 0.3, 0.42, keep(new THREE.MeshStandardMaterial({ color: j === 1 ? 0x2a5fa8 : 0x30343b, roughness: 0.7 })), x, 0.25 + j * 0.5, hallFar + 0.3);
   }
   void sx0;
+  return buildWorkshopAndLab({ ...o, back, hallFar, zB, box, cyl, plane, signAt, add, wall, glass, carbon, metal, whiteGoods });
+}
+
+interface RoomKit {
+  back: number;
+  hallFar: number;
+  zB: number;
+  box: (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, parent?: THREE.Object3D) => THREE.Mesh;
+  cyl: (r: number, h: number, m: THREE.Material, x: number, y: number, z: number, seg?: number) => THREE.Mesh;
+  plane: (w: number, h: number, m: THREE.Material, x: number, y: number, z: number, ry?: number) => THREE.Mesh;
+  signAt: (text: string, w: number, h: number, x: number, y: number, z: number, ry?: number, accent?: boolean) => void;
+  add: (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, parent?: THREE.Object3D) => THREE.Mesh;
+  wall: THREE.Material;
+  glass: THREE.Material;
+  carbon: THREE.Material;
+  metal: THREE.Material;
+  whiteGoods: THREE.Material;
+}
+
+/**
+ * Beyond the hall: the composite workshop (bodywork repaired and remade: the curing oven and its cycle, the pre-preg
+ * freezer, the cutting table with its mat and a sheet of carbon cloth, the racks of cloth and release film, a wing's
+ * endplate under a vacuum bag on the repair bench with its pump and gauge, the dust extraction arm, a board of tools,
+ * respirators) and the oil-analysis lab (the spectrometer and its screen, racks of sample bottles, a fume cupboard,
+ * a microscope, a centrifuge, a lab fridge). The partition between them and the hall has their doors and windows
+ */
+function buildWorkshopAndLab(o: GarageBackOptions & RoomKit): { update(t: number): void } {
+  const { box, cyl, plane, signAt, add, keep, mats, back, hallFar, zB, W, wall, glass, carbon, metal, whiteGoods } = o;
+  const H = BACK_H;
+  // ── The partition along the hall's far side: the workshop's window and door, the lab's door and window ──
+  const pz = hallFar;
+  const solid = (x0: number, x1: number, y0: number, y1: number) => box(x1 - x0, y1 - y0, 0.1, mats.white, (x0 + x1) / 2, (y0 + y1) / 2, pz);
+  const pane = (x0: number, x1: number, y0: number, y1: number) => {
+    box(x1 - x0, y1 - y0, 0.02, glass, (x0 + x1) / 2, (y0 + y1) / 2, pz);
+    box(x1 - x0, 0.04, 0.12, mats.steel, (x0 + x1) / 2, y0, pz);
+  };
+  solid(-W / 2, -5.0, 0, H);
+  solid(-5.0, -1.6, 0, 0.9);
+  pane(-5.0, -1.6, 0.9, 2.2);
+  solid(-5.0, -1.6, 2.2, H);
+  solid(-1.6, -1.3, 0, H);
+  solid(-1.3, -0.3, 2.3, H); // the workshop's door
+  solid(-0.3, 1.2, 0, H);
+  solid(1.2, 2.0, 2.3, H); // the lab's door
+  solid(2.0, 2.2, 0, H);
+  solid(2.2, 3.4, 0, 0.9);
+  pane(2.2, 3.4, 0.9, 2.2);
+  solid(2.2, 3.4, 2.2, H);
+  solid(3.4, W / 2, 0, H);
+  box(W - 0.2, 0.12, 0.02, mats.team, 0, 2.6, pz + 0.06);
+  signAt("COMPOSITES", 1.4, 0.22, -3.3, 2.42, pz + 0.07, 0);
+  signAt("OIL ANALYSIS LAB", 1.6, 0.22, 2.3, 2.42, pz + 0.07, 0);
+  // the wall between the two rooms
+  box(0.1, H, hallFar - zB, mats.white, 0.25, H / 2, (hallFar + zB) / 2);
+  // each room's own ceiling light (area lights where the garage has them), and its floor
+  const roomFloor = (x0: number, x1: number, c: number) => {
+    const f = plane(x1 - x0, hallFar - zB, keep(new THREE.MeshStandardMaterial({ color: c, roughness: 0.3 })), (x0 + x1) / 2, 0.004, (hallFar + zB) / 2);
+    f.rotation.x = -Math.PI / 2;
+  };
+  roomFloor(-W / 2, 0.2, 0xb9bec6);
+  roomFloor(0.3, W / 2, 0xd9dde2);
+  for (const [x, w] of [[-2.9, 2.6], [1.9, 1.6]] as const) {
+    const lp = plane(w, 0.6, mats.light, x, H - 0.01, (hallFar + zB) / 2);
+    lp.rotation.x = Math.PI / 2;
+    if (o.areaLights) {
+      const l = new THREE.RectAreaLight(0xffffff, 3.6, w, 0.6);
+      l.position.set(x, H - 0.02, (hallFar + zB) / 2);
+      l.lookAt(x, 0, (hallFar + zB) / 2);
+      o.group.add(l);
+    }
+  }
+
+  // ── The composite workshop ──
+  // the curing oven against the far wall: steel box, door with its window, control panel (a live screen), beacon
+  const ovX = -4.7, ovZ = zB + 0.75;
+  box(1.7, 1.9, 1.2, metal, ovX, 0.95, ovZ);
+  box(1.5, 1.6, 0.04, keep(new THREE.MeshStandardMaterial({ color: 0x9aa1ab, roughness: 0.3, metalness: 0.9 })), ovX, 1.0, ovZ + 0.62);
+  box(0.5, 0.3, 0.02, glass, ovX, 1.35, ovZ + 0.645);
+  box(0.05, 0.5, 0.06, mats.handle, ovX + 0.6, 1.0, ovZ + 0.67);
+  box(0.36, 0.5, 0.12, mats.dark, ovX + 1.08, 1.3, ovZ + 0.1);
+  const cure = o.screen("cure", "Oven · cure cycle", "Composite technician");
+  const cs = plane(0.3, 0.19, keep(new THREE.MeshBasicMaterial({ map: cure, toneMapped: false })), ovX + 1.08, 1.42, ovZ + 0.161);
+  void cs;
+  const beacon = cyl(0.06, 0.1, keep(new THREE.MeshBasicMaterial({ color: 0xffa020, toneMapped: false })), ovX + 0.6, 1.95, ovZ);
+  signAt("OVEN · HOT", 0.6, 0.12, ovX, 1.86, ovZ + 0.645, 0, false);
+  // the pre-preg freezer: a white chest, its display
+  box(1.1, 0.85, 0.65, whiteGoods, -2.6, 0.43, zB + 0.4);
+  box(0.16, 0.06, 0.01, keep(new THREE.MeshBasicMaterial({ color: 0x29d8ff, toneMapped: false })), -2.25, 0.7, zB + 0.73);
+  signAt("PRE-PREG · −18 °C", 0.6, 0.1, -2.7, 0.7, zB + 0.73, 0, false);
+  // racks of cloth on the wall: carbon rolls and a yellow release film
+  for (let k = 0; k < 4; k++) {
+    const r = add(new THREE.CylinderGeometry(0.09, 0.09, 1.3, 16), k === 3 ? keep(new THREE.MeshStandardMaterial({ color: 0xe8c23a, roughness: 0.5 })) : carbon, -W / 2 + 0.2, 1.0 + k * 0.32, zB + 2.2);
+    r.rotation.x = Math.PI / 2;
+  }
+  box(0.06, 1.4, 0.06, mats.steel, -W / 2 + 0.06, 1.5, zB + 1.5);
+  box(0.06, 1.4, 0.06, mats.steel, -W / 2 + 0.06, 1.5, zB + 2.9);
+  // the cutting table: a white top, the green cutting mat (its grid), a sheet of carbon cloth, a template, shears
+  box(2.4, 0.06, 1.2, mats.white, -3.2, 0.9, hallFar - 1.25);
+  for (const [x, z] of [[-4.3, -0.55], [-2.1, -0.55], [-4.3, 0.55], [-2.1, 0.55]]) box(0.06, 0.88, 0.06, mats.steel, x, 0.44, hallFar - 1.25 + z);
+  if (typeof document !== "undefined") {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 256;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#1e6b45";
+    g.fillRect(0, 0, 512, 256);
+    g.strokeStyle = "rgba(255,255,255,.35)";
+    for (let i = 0; i < 512; i += 16) {
+      g.beginPath();
+      g.moveTo(i, 0);
+      g.lineTo(i, 256);
+      g.stroke();
+    }
+    for (let j = 0; j < 256; j += 16) {
+      g.beginPath();
+      g.moveTo(0, j);
+      g.lineTo(512, j);
+      g.stroke();
+    }
+    const t = keep(new THREE.CanvasTexture(c));
+    t.colorSpace = THREE.SRGBColorSpace;
+    const mat = plane(2.2, 1.05, keep(new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 })), -3.2, 0.935, hallFar - 1.25);
+    mat.rotation.x = -Math.PI / 2;
+    // carbon cloth: a woven dark sheet with a sheen
+    const w = document.createElement("canvas");
+    w.width = w.height = 64;
+    const wg = w.getContext("2d")!;
+    for (let y = 0; y < 64; y += 8) for (let x = 0; x < 64; x += 8) {
+      wg.fillStyle = ((x + y) / 8) % 2 ? "#202227" : "#121316";
+      wg.fillRect(x, y, 8, 8);
+    }
+    const wt = keep(new THREE.CanvasTexture(w));
+    wt.wrapS = wt.wrapT = THREE.RepeatWrapping;
+    wt.repeat.set(12, 8);
+    wt.colorSpace = THREE.SRGBColorSpace;
+    const cloth = plane(1.2, 0.8, keep(new THREE.MeshStandardMaterial({ map: wt, roughness: 0.35, metalness: 0.2 })), -3.6, 0.94, hallFar - 1.2);
+    cloth.rotation.x = -Math.PI / 2;
+    cloth.rotation.z = 0.15;
+  }
+  const tpl = plane(0.5, 0.3, keep(new THREE.MeshStandardMaterial({ color: 0xf3f3f0, roughness: 0.7 })), -2.6, 0.942, hallFar - 1.35);
+  tpl.rotation.x = -Math.PI / 2;
+  box(0.22, 0.015, 0.05, mats.red ?? mats.dark, -2.35, 0.945, hallFar - 0.95);
+  // the repair bench: an endplate in its fixture under a vacuum bag, the hose to the pump, the pump's gauge
+  const bx = -1.9, bz = zB + 1.0;
+  box(1.6, 0.9, 0.8, mats.white, bx, 0.45, bz);
+  box(1.62, 0.04, 0.82, keep(new THREE.MeshStandardMaterial({ color: 0x5b4a3a, roughness: 0.7 })), bx, 0.92, bz);
+  box(0.9, 0.06, 0.3, mats.steel, bx - 0.1, 0.97, bz);
+  const plate = box(0.75, 0.32, 0.02, carbon, bx - 0.1, 1.15, bz);
+  plate.rotation.x = -0.25;
+  const bag = box(0.86, 0.42, 0.08, keep(new THREE.MeshStandardMaterial({ color: 0xd8e6f0, roughness: 0.05, transparent: true, opacity: 0.28, depthWrite: false })), bx - 0.1, 1.15, bz);
+  bag.rotation.x = -0.25;
+  box(0.3, 0.26, 0.24, mats.dark, bx + 0.6, 0.18, bz + 0.6);
+  const gauge = cyl(0.05, 0.02, mats.white, bx + 0.6, 0.38, bz + 0.6, 16);
+  gauge.rotation.x = Math.PI / 2;
+  const needle = box(0.004, 0.04, 0.004, mats.red ?? mats.dark, bx + 0.6, 0.39, bz + 0.612);
+  const vac = new THREE.Mesh(
+    keep(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(bx + 0.6, 0.3, bz + 0.48), new THREE.Vector3(bx + 0.55, 0.6, bz + 0.3), new THREE.Vector3(bx + 0.3, 1.0, bz + 0.05), new THREE.Vector3(bx + 0.2, 1.18, bz)]), 20, 0.012, 6, false)),
+    keep(new THREE.MeshStandardMaterial({ color: 0xe8edf2, roughness: 0.2, transparent: true, opacity: 0.7 }))
+  );
+  o.group.add(vac);
+  // the dust extraction arm over the bench
+  const arm = new THREE.Mesh(
+    keep(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(bx - 0.8, H, bz - 0.3), new THREE.Vector3(bx - 0.6, 2.1, bz - 0.2), new THREE.Vector3(bx - 0.2, 1.7, bz), new THREE.Vector3(bx - 0.1, 1.45, bz + 0.05)]), 24, 0.06, 10, false)),
+    keep(new THREE.MeshStandardMaterial({ color: 0xf2c018, roughness: 0.5 }))
+  );
+  o.group.add(arm);
+  cyl(0.1, 0.12, mats.dark, bx - 0.1, 1.4, bz + 0.05, 14);
+  // a board of tools on the wall between the rooms (outlined, as a shadow board), respirators on hooks
+  const board = box(0.04, 1.0, 1.6, mats.white, 0.18, 1.55, zB + 1.3);
+  void board;
+  for (let k = 0; k < 9; k++) box(0.012, 0.1 + (k % 3) * 0.08, 0.05 + (k % 2) * 0.04, mats.dark, 0.15, 1.3 + Math.floor(k / 3) * 0.3, zB + 0.75 + (k % 3) * 0.45);
+  for (let k = 0; k < 3; k++) {
+    const m = add(new THREE.SphereGeometry(0.07, 12, 8, 0, Math.PI), keep(new THREE.MeshStandardMaterial({ color: 0x3f4752, roughness: 0.6 })), 0.14, 1.0, zB + 2.3 + k * 0.22);
+    m.rotation.y = -Math.PI / 2;
+  }
+
+  // ── The oil-analysis lab ──
+  const lz = zB + 0.45;
+  box(3.0, 0.9, 0.7, whiteGoods, 1.95, 0.45, lz);
+  box(3.02, 0.04, 0.72, keep(new THREE.MeshStandardMaterial({ color: 0x202328, roughness: 0.25 })), 1.95, 0.92, lz);
+  // the spectrometer: an instrument with its sample stage and a screen
+  box(0.6, 0.45, 0.5, keep(new THREE.MeshStandardMaterial({ color: 0xe9ecef, roughness: 0.35 })), 1.0, 1.17, lz);
+  box(0.12, 0.08, 0.12, metal, 1.0, 1.43, lz + 0.05);
+  const oilTex = o.screen("oil", "Oil analysis · spectrometer", "Lab technician");
+  box(0.56, 0.36, 0.05, mats.dark, 1.6, 1.32, lz - 0.12);
+  plane(0.52, 0.32, keep(new THREE.MeshBasicMaterial({ map: oilTex, toneMapped: false })), 1.6, 1.32, lz - 0.094);
+  // racks of sample bottles, amber with white caps
+  const amber = keep(new THREE.MeshStandardMaterial({ color: 0x8a4b12, roughness: 0.15, transparent: true, opacity: 0.85 }));
+  const cap = keep(new THREE.MeshStandardMaterial({ color: 0xf1f1f1, roughness: 0.5 }));
+  for (let r = 0; r < 2; r++)
+    for (let c = 0; c < 8; c++) {
+      cyl(0.018, 0.07, amber, 2.0 + c * 0.05, 0.98, lz - 0.15 + r * 0.06, 10);
+      cyl(0.019, 0.015, cap, 2.0 + c * 0.05, 1.022, lz - 0.15 + r * 0.06, 10);
+    }
+  // a microscope, a centrifuge
+  box(0.14, 0.04, 0.18, mats.dark, 2.75, 0.96, lz);
+  const scope = cyl(0.025, 0.28, mats.dark, 2.75, 1.12, lz - 0.02, 12);
+  scope.rotation.x = 0.35;
+  cyl(0.14, 0.16, whiteGoods, 3.2, 1.02, lz, 20);
+  // the fume cupboard on the side wall, its glass sash
+  box(0.8, 2.2, 1.1, whiteGoods, W / 2 - 0.45, 1.1, zB + 2.2);
+  box(0.02, 0.7, 0.9, glass, W / 2 - 0.86, 1.3, zB + 2.2);
+  box(0.6, 0.05, 0.9, mats.dark, W / 2 - 0.5, 0.92, zB + 2.2);
+  // the lab fridge, glass-fronted, samples in it
+  box(0.6, 0.85, 0.6, whiteGoods, 3.6, 0.43, zB + 1.5);
+  box(0.02, 0.6, 0.5, glass, 3.29, 0.48, zB + 1.5);
+  for (let k = 0; k < 6; k++) cyl(0.018, 0.07, amber, 3.4, 0.3 + Math.floor(k / 3) * 0.25, zB + 1.35 + (k % 3) * 0.1, 8);
+
+  return {
+    update(t) {
+      // the oven's beacon turns while it cures; the vacuum gauge's needle trembles at full vacuum
+      beacon.visible = Math.sin(t * 6) > -0.2;
+      needle.rotation.z = -0.9 + Math.sin(t * 13) * 0.02;
+    },
+  };
 }
 
 /** The guests' viewing area at the garage's rear, on the centreline under the big screen */

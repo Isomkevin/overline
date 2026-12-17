@@ -192,6 +192,7 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
 
   let fans: THREE.Object3D[] = [];
   let linkLed: THREE.Mesh | null = null;
+  let backRooms: { update(t: number): void } | null = null;
   let driverScreen: THREE.CanvasTexture | null = null;
   if (o.carIn && !lite) {
     // ── The umbilical: from the gantry down into the car's left sidepod, a team-colour plug ──
@@ -271,7 +272,7 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
   box(dw + 0.2, 0.12, 0.16, mats.white, doorX, dh + 0.06, back + 0.08);
   if (!lite) {
     // the back of the garage through the opening: a corridor, the engine room, the data room, the kitchen, the spares
-    buildGarageBack({ group, W, D, keep, mats, doorway: o.doorway, areaLights: o.areaLights, screen: o.screen, accent: o.accent });
+    backRooms = buildGarageBack({ group, W, D, keep, mats, doorway: o.doorway, areaLights: o.areaLights, screen: o.screen, accent: o.accent });
   } else {
     // the opening: a short corridor beyond (the garage leaves the back wall open here: `doorway`)
     const roomD = 2.4;
@@ -348,6 +349,7 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
     update(timeS) {
       for (const f of fans) f.rotation.z = timeS * 28;
       if (linkLed) linkLed.visible = Math.sin(timeS * 23) + Math.sin(timeS * 7.3) > -0.6;
+      backRooms?.update(timeS);
     },
   };
 }

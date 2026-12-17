@@ -95,6 +95,8 @@ export const GARAGE_STATIONS: GarageStation[] = [
   { id: "crew", label: "Pit crew", from: v3(-4.6, 2.3, 5.6), at: v3(0.3, 0.4, -0.8) },
   { id: "guests", label: "Guests", from: v3(-1.8, 1.75, -6.75), at: v3(0.0, 0.7, -0.6) },
   { id: "back", label: "Back rooms", from: v3(4.4, 1.7, -11.6), at: v3(-2.6, 1.15, -9.0) },
+  { id: "composites", label: "Composites", from: v3(-3.0, 1.7, -11.0), at: v3(-2.7, 0.95, -15.2) },
+  { id: "lab", label: "Oil lab", from: v3(2.9, 1.65, -11.1), at: v3(1.6, 1.0, -15.7) },
 ];
 
 const pose = (p: Partial<Pose>): Pose => {
@@ -150,6 +152,9 @@ function cast(carZ: number): Cast[] {
     { model: "mech-a", at: v3(-1.85, 0.13, carZ + 1.55), yaw: -Math.PI / 2 - 0.12, a: { lHip: 0.5, lKnee: 1.0, rHip: 0.15, rKnee: 0.4, lArm: 2.6, rArm: 2.2, lElbow: 0.6, rElbow: 0.9, nod: 0.3 }, b: { lHip: 0.5, lKnee: 1.0, rHip: 0.15, rKnee: 0.4, lArm: 2.4, rArm: 2.45, lElbow: 0.8, rElbow: 0.5, nod: 0.3 }, period: 1.9, grip: 0.9, skin: 1, lying: true },
     // a crew member at the tyre racks with a tyre
     { model: "crew-b", at: v3(GARAGE_W / 2 - 1.7, 0, -GARAGE_D / 2 + 2.6), yaw: Math.PI / 2 + 0.3, a: { lArm: 0.6, rArm: 0.6, lElbow: 1.0, rElbow: 1.0, lOut: 0.25, rOut: 0.25 }, b: { lArm: 0.7, rArm: 0.7, lElbow: 0.9, rElbow: 0.9, lOut: 0.25, rOut: 0.25, lean: 0.1 }, period: 4, grip: 1, skin: 1, tool: { kind: "tyre" } },
+    // the back of the garage: the composite technician at the repair bench, the lab technician at the spectrometer
+    { model: "mech-a", at: v3(-1.95, 0, -GARAGE_D / 2 - 8.6 + 1.62), yaw: Math.PI, a: { rArm: 1.25, rElbow: 0.6, lArm: 1.1, lElbow: 0.8, lean: 0.35, nod: 0.45 }, b: { rArm: 1.05, rElbow: 0.9, lArm: 1.15, lElbow: 0.75, lean: 0.38, nod: 0.5 }, period: 1.4, grip: 0.9, skin: 0 },
+    { model: "staff-f", at: v3(1.15, 0, -GARAGE_D / 2 - 8.6 + 1.05), yaw: Math.PI, a: { rArm: 0.9, rElbow: 1.2, lArm: 0.7, lElbow: 1.3, nod: 0.35, lean: 0.12 }, b: { rArm: 1.1, rElbow: 0.9, lArm: 0.7, lElbow: 1.3, nod: 0.3, lean: 0.14 }, period: 5, grip: 0.8, skin: 3 },
     // the fuel technician at the rig, the nozzle in hand toward the car's filler
     { model: "mech-a", at: v3(-1.95, 0, carZ - 1.35), yaw: Math.PI / 2, a: { rArm: 1.15, rElbow: 0.55, lArm: 0.9, lElbow: 0.9, lean: 0.2, nod: 0.25 }, b: { rArm: 1.2, rElbow: 0.5, lArm: 0.85, lElbow: 0.95, lean: 0.22, nod: 0.3 }, period: 5.5, grip: 1, skin: 3, tool: { kind: "fuel" } },
   ];
