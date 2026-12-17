@@ -19,6 +19,7 @@ import { SpeechVoice, type VoiceOutput } from "../voice";
 
 import { type VoiceSettings, type VoiceEngineId } from "./voice-settings";
 import { cachedSynth } from "./speech-cache";
+import { checkNode, nodeConnection, nodeSpeechBase } from "../../node/node-client";
 export { DEFAULT_VOICE, KOKORO_VOICES, type VoiceSettings, type VoiceEngineId } from "./voice-settings";
 
 export interface Pcm {
@@ -119,7 +120,7 @@ export class HttpSpeechEngine implements SpeechEngine {
   progress = 1;
 
   constructor(
-    readonly id: "server" | "cloud",
+    readonly id: "server" | "cloud" | "node",
     private readonly base: () => { url: string; key?: string } | null,
     private readonly model = "kokoro"
   ) {}
@@ -168,7 +169,7 @@ export function decodeWav(buf: ArrayBuffer): Pcm {
   throw new Error("not a WAV file");
 }
 
-const SPEED: Record<Tone, number> = { excited: 1.12, anticipation: 1.06, measured: 1.0, serious: 0.94, warm: 0.98, wry: 0.97 };
+export const SPEED: Record<Tone, number> = { excited: 1.12, anticipation: 1.06, measured: 1.0, serious: 0.94, warm: 0.98, wry: 0.97 };
 
 /**
  * The player's "Automatic" choice: Kokoro on this computer while it makes lines faster than they are said (a
@@ -185,25 +186,38 @@ export class AutoEngine implements SpeechEngine {
   constructor(
     private readonly kokoro: KokoroEngine,
     private readonly cloud: () => HttpSpeechEngine | null,
-    private readonly limit = 0.8
+    private readonly limit = 0.8,
+    /** A paired Overline Node with a voice: speaks first while it answers */
+    private readonly node: () => HttpSpeechEngine | null = () => null
   ) {
     this.active = kokoro;
   }
 
+  /** The node's engine while it is ready and hasn't just failed */
+  private nodeNow(): HttpSpeechEngine | null {
+    if (Date.now() < this.nodeRestUntil) return null;
+    return this.node();
+  }
+
+  private nodeRestUntil = 0;
+
   get status(): SpeechEngine["status"] {
-    return this.active.status;
+    return this.nodeNow() ? "ready" : this.active.status;
   }
 
   get progress(): number {
-    return this.active.progress;
+    return this.nodeNow() ? 1 : this.active.progress;
   }
 
   /** Which engine speaks now, and how fast this computer made its lines */
   get using(): { id: VoiceEngineId; rtf: number } {
-    return { id: this.active.id, rtf: this.rtf };
+    return { id: this.nodeNow() ? "node" : this.active.id, rtf: this.rtf };
   }
 
   warm(): void {
+    // with a node speaking, this computer's model isn't loaded at all (its CPU stays for the race)
+    const n = this.nodeNow();
+    if (n) return n.warm();
     if (this.active !== this.kokoro) return this.active.warm();
     this.kokoro
       .whenReady()
@@ -231,6 +245,17 @@ export class AutoEngine implements SpeechEngine {
   }
 
   async synth(text: string, voice: string, speed: number): Promise<Pcm> {
+    const n = this.nodeNow();
+    if (n) {
+      try {
+        return await n.synth(text, voice, speed);
+      } catch {
+        // the node is away or busy: this computer's engine speaks, and the node is tried again in a minute
+        this.nodeRestUntil = Date.now() + 60000;
+        console.info("[commentary] the Overline Node did not answer; this computer's voice speaks for now");
+        this.warm();
+      }
+    }
     const e = this.active;
     const t0 = performance.now();
     const p = await e.synth(text, voice, speed);
@@ -466,8 +491,18 @@ export function engineFor(): (s: VoiceSettings) => SpeechEngine | null {
   let serverUrl = "";
   let cloud: HttpSpeechEngine | null = null;
   let auto: AutoEngine | null = null;
+  let node: HttpSpeechEngine | null = null;
+  const nodeEngine = () => (nodeSpeechBase() ? (node ??= new HttpSpeechEngine("node", () => nodeSpeechBase())) : null);
   return (s) => {
-    if (s.engine === "auto") return (auto ??= new AutoEngine((kokoro ??= new KokoroEngine()), () => (servicesConnection() ? (cloud ??= new HttpSpeechEngine("cloud", () => servicesConnection())) : null)));
+    void checkNode();
+    if (s.engine === "auto")
+      return (auto ??= new AutoEngine(
+        (kokoro ??= new KokoroEngine()),
+        () => (servicesConnection() ? (cloud ??= new HttpSpeechEngine("cloud", () => servicesConnection())) : null),
+        0.8,
+        nodeEngine
+      ));
+    if (s.engine === "node") return (node ??= new HttpSpeechEngine("node", () => nodeSpeechBase() ?? nodeConnection()));
     if (s.engine === "kokoro") return (kokoro ??= new KokoroEngine());
     if (s.engine === "server") {
       if (!server || serverUrl !== s.serverUrl) {

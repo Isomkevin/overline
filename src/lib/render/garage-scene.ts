@@ -20,6 +20,7 @@ import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { captureEquirect, encodeHdr } from "./environment-capture";
 import { createTeamGarage, GARAGE_D, GARAGE_W, type TeamGarage } from "./team-garage";
 import { backWalk } from "./garage-back";
 import { drawScreen, ScreenRegistry, type ScreenKind, type ScreenSpec } from "./garage-screens";
@@ -228,7 +229,7 @@ export class GarageScene {
     this.camPos.copy(s.from);
     this.camAt.copy(s.at);
     this.drawScreens();
-    void this.populate();
+    void this.populate().finally(() => this.readyGate.open());
     this.bindInput();
   }
 
@@ -254,6 +255,67 @@ export class GarageScene {
 
   private placeCar(car: THREE.Object3D): void {
     car.position.copy(this.garage.carSpot).add(v3(0, 0.349 - 0.26, 1.856 - 1.521));
+  }
+
+  /** Ready once the car and the people are in (the environment bake waits for it) */
+  get ready(): Promise<void> {
+    return this.readyGate.promise;
+  }
+  // one field (a separate `markReady!` would be redefined as undefined after this initializer, class fields being defined in order)
+  private readonly readyGate = (() => {
+    let open = () => {};
+    const promise = new Promise<void>((r) => (open = r));
+    return { promise, open: () => open() };
+  })();
+
+  /**
+   * The room's light as an environment map (Radiance .hdr, `width`×`width/2`), captured from above the car with the car
+   * and the people hidden (they shouldn't reflect themselves). For the Overline Node's bake (/bake/garage)
+   */
+  captureEnvironment(width = 2048): Uint8Array {
+    const at = this.garage.carSpot.clone().add(v3(0, 0.95, 0.3));
+    const hide = [...(this.car ? [this.car] : []), ...this.people.map((p) => p.object)];
+    const env = this.scene.environment;
+    // what the room itself gives: no generic studio in the capture
+    this.scene.environment = null;
+    try {
+      const { rgb, width: w, height: h } = captureEquirect(this.renderer, this.scene, at, width, hide);
+      return encodeHdr(rgb, w, h);
+    } finally {
+      this.scene.environment = env;
+    }
+  }
+
+  /** Lights the room with a captured environment (.hdr bytes) in place of the generic studio one */
+  async useEnvironment(hdr: ArrayBuffer): Promise<void> {
+    const { HDRLoader } = await import("three/examples/jsm/loaders/HDRLoader.js");
+    if (this.disposed) return;
+    const tex = new HDRLoader().parse(hdr) as unknown as { data: Uint16Array | Float32Array; width: number; height: number; type: THREE.TextureDataType };
+    const dt = new THREE.DataTexture(tex.data, tex.width, tex.height, THREE.RGBAFormat, tex.type);
+    dt.colorSpace = THREE.LinearSRGBColorSpace;
+    dt.mapping = THREE.EquirectangularReflectionMapping;
+    dt.flipY = true;
+    dt.minFilter = dt.magFilter = THREE.LinearFilter;
+    dt.generateMipmaps = false;
+    dt.needsUpdate = true;
+    const pm = new THREE.PMREMGenerator(this.renderer);
+    const rt = pm.fromEquirectangular(dt);
+    pm.dispose();
+    dt.dispose();
+    const old = this.scene.environment;
+    this.scene.environment = rt.texture;
+    // the room's own light is brighter where its lamps are than the studio's even glow: a little less of it
+    this.scene.environmentIntensity = 0.4;
+    this.nodeEnvironment?.dispose();
+    this.nodeEnvironment = rt;
+    if (old && old !== rt.texture) old.dispose();
+  }
+
+  private nodeEnvironment: THREE.WebGLRenderTarget | null = null;
+
+  /** Whether the room is lit by a captured environment (the node's) */
+  get capturedLight(): boolean {
+    return this.nodeEnvironment !== null;
   }
 
   private async populate(): Promise<void> {
@@ -697,6 +759,7 @@ export class GarageScene {
     this.stop();
     for (const f of this.cleanup) f();
     this.garage.dispose();
+    this.nodeEnvironment?.dispose();
     this.composer.dispose();
     this.renderer.dispose();
   }

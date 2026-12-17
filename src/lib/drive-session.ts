@@ -298,6 +298,7 @@ import {
   WEBGPU_UNBUILT_RUNGS,
 } from "@/lib/render/adaptive-quality";
 import { pageBuild } from "@/lib/build-id";
+import { checkNode, nodeDoes } from "@/lib/node/node-client";
 import { addContactShadow, seatContactShadow, setContactShadowUltra } from "@/lib/render/contact-shadow";
 import {
   buildKeyLookup,
@@ -2885,6 +2886,8 @@ export class DriveSession {
       const bake = (follow: boolean) => {
         const myGen = ++probeBakeGen;
         probeBakeState = "baking";
+        // the paired Overline Node, if any, is checked while the bake's job is gathered
+        void checkNode();
         const prepare = grid.prepareSteps([root], groundAt);
         const started = performance.now();
         const report = () => {
@@ -2928,13 +2931,29 @@ export class DriveSession {
                       scheduleIdle(start);
                       return;
                     }
-                    grid.bakeInWorker(job, env.sunLight.position.clone().normalize(), follow).then(report, (e) => {
-                      if (disposed || myGen !== probeBakeGen || settings.graphics.quality === "low") return;
-                      // No module worker here: the whole bake on this thread, in idle slices
-                      console.warn("[probes] worker bake failed, baking on the main thread", e);
-                      fallback = grid.bakeSteps([root], env.sunLight.position.clone().normalize(), groundAt, follow);
-                      scheduleIdle(slice);
-                    });
+                    const inWorker = () =>
+                      grid.bakeInWorker(job, env.sunLight.position.clone().normalize(), follow).then(report, (e) => {
+                        if (disposed || myGen !== probeBakeGen || settings.graphics.quality === "low") return;
+                        // No module worker here: the whole bake on this thread, in idle slices
+                        console.warn("[probes] worker bake failed, baking on the main thread", e);
+                        fallback = grid.bakeSteps([root], env.sunLight.position.clone().normalize(), groundAt, follow);
+                        scheduleIdle(slice);
+                      });
+                    // A paired Overline Node bakes it on its cores and keeps it for the next load (not when the bake
+                    // must follow the sun: its record stays where it ran); any failure bakes here as always
+                    if (!follow && nodeDoes("bake.probes"))
+                      grid.bakeOnNode(job, env.sunLight.position.clone().normalize(), pageBuild()).then(
+                        () => {
+                          console.info(`[probes] the Overline Node ${grid.timing.node === "cached" ? "had this circuit's light already" : "baked this circuit's light"}`);
+                          report();
+                        },
+                        (e) => {
+                          if (disposed || myGen !== probeBakeGen) return;
+                          console.warn("[probes] the Overline Node could not bake; baking here", e);
+                          inWorker();
+                        }
+                      );
+                    else inWorker();
                   };
                   scheduleIdle(start);
                   return;
