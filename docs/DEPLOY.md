@@ -58,7 +58,7 @@ Set these as environment variables at build time (they are baked into the static
 | `NEXT_PUBLIC_SITE_URL` | **yes** | The address players use (`https://overline.example`). Canonical links, the sitemap and share cards. The default is a reserved, unreachable placeholder |
 | `NEXT_PUBLIC_CONTACT_EMAIL` | **yes** | Privacy requests, takedowns and mods write here. The default is an undeliverable placeholder |
 | `NEXT_PUBLIC_PRESS_EMAIL` | optional | Press contact; falls back to the contact address |
-| `NEXT_PUBLIC_REPO_URL` | optional | The source code players are pointed to (About page, feedback, What's new). Default: `https://github.com/Isomkevin/librecorsa`. Must be the source of **this** build (see [the AGPL](#the-agpl-and-the-name)) |
+| `NEXT_PUBLIC_REPO_URL` | optional | The source code players are pointed to (About page, feedback, What's new). Default: `https://github.com/Isomkevin/overline`. Must be the source of **this** build (see [the AGPL](#the-agpl-and-the-name)) |
 | `NEXT_PUBLIC_BASE_PATH` | only under a sub-path | e.g. `/librecorsa` for `https://user.github.io/librecorsa/`. Leave empty at a domain's root |
 | `NEXT_PUBLIC_STT_MODEL_HOST`, `NEXT_PUBLIC_STT_WASM_URL`, `NEXT_PUBLIC_STT_MODEL` | optional | Where local voice recognition fetches its Whisper model (default Hugging Face) and ONNX Runtime's .wasm (default jsDelivr), to self-host them; and which model (default `Xenova/whisper-tiny.en`) |
 | `NEXT_PUBLIC_COMMERCIAL` | when it makes money | `1` makes the commercial build: it leaves out the non-commercial content and turns the store, paid marketplace listings and sponsor slots on (with an Overline Cloud server that runs `OVERLINE_COMMERCIAL=1`). Unset, the research build: everything playable, nothing sold, no buy button anywhere |

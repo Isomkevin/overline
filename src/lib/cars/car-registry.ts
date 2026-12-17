@@ -424,7 +424,7 @@ const OVERLINE_GENERATED_CREDIT = (title: string): CarCredit => ({
   note: "Modelled in code by Overline's car generator (scripts/cars/overline/build_car.py) from a spec: every mesh, texture and decal made there.",
   title,
   author: "Overline car generator",
-  url: "https://github.com/Isomkevin/librecorsa/tree/main/scripts/cars/overline",
+  url: "https://github.com/Isomkevin/overline/tree/main/scripts/cars/overline",
   license: "AGPL-3.0-or-later",
   licenseUrl: "https://www.gnu.org/licenses/agpl-3.0.html",
 });
