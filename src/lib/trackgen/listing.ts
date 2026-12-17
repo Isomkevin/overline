@@ -52,7 +52,7 @@ export function generatedTrackInfo(g: GeneratedTrack): GeneratedTrackInfo {
     credit: {
       title: g.name,
       author: GENERATOR_CREDIT_AUTHOR,
-      url: "https://github.com/Isomkevin/librecorsa/tree/main/src/lib/trackgen",
+      url: "https://github.com/Isomkevin/overline/tree/main/src/lib/trackgen",
       license: "CC0 1.0",
       licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
     },

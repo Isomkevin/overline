@@ -14,7 +14,7 @@ export const PUBLISHER_NAME = "Dungeon & Games";
 export const SITE_TITLE = "Overline: an AI-driven racing simulator in your browser";
 export const SITE_DESCRIPTION =
   "Open-source sim racing in your browser, with 500 Hz physics, AI rivals that learn, and circuits generated on demand. Nothing to install.";
-export const REPO_URL = (process.env.NEXT_PUBLIC_REPO_URL || "https://github.com/Isomkevin/librecorsa").replace(/\/+$/, "");
+export const REPO_URL = (process.env.NEXT_PUBLIC_REPO_URL || "https://github.com/Isomkevin/overline").replace(/\/+$/, "");
 
 /** The project Overline is built on, credited wherever the game says where it comes from */
 export const UPSTREAM_NAME = "LibreCorsa";
