@@ -14,6 +14,7 @@
  * lights, the fans and what plugs into a car that is out on track.
  */
 import * as THREE from "three";
+import type { ScreenKind } from "./garage-screens";
 import { buildGarageBack, buildViewingArea } from "./garage-back";
 
 export interface GarageRigMats {
@@ -41,7 +42,7 @@ export interface GarageRigOptions {
   areaLights: boolean;
   accent: string;
   /** A screen's canvas, as the garage draws its own */
-  screen: (seed: number, kind: "telemetry" | "timing" | "map") => THREE.CanvasTexture;
+  screen: (kind: ScreenKind, title: string, owner: string) => THREE.CanvasTexture;
   /** The guests' viewing area's centre x on the back wall (under the big screen) */
   viewingX: number;
   /** The opening in the back wall into the back of the garage (its centre x, width, height) */
@@ -215,7 +216,7 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
     ductMesh.geometry.computeVertexNormals();
     box(0.24, 0.1, 0.24, mats.dark, 0, 0.6, dz + 0.05);
     // ── The driver's monitor: hung from the gantry in front of the cockpit, facing the driver ──
-    driverScreen = keep(o.screen(41, "timing"));
+    driverScreen = o.screen("driver", "Driver's monitor", "Driver");
     const mz = carSpot.z + 2.05, my = 1.95;
     box(0.035, gy - 0.14 - my - 0.2, 0.035, truss, 0, (gy - 0.14 + my + 0.2) / 2, mz);
     box(0.54, 0.34, 0.05, mats.dark, 0, my, mz);

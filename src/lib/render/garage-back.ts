@@ -16,6 +16,7 @@
  * and the hall) is `BACK_WALK`, for the garage's walking camera.
  */
 import * as THREE from "three";
+import type { ScreenKind } from "./garage-screens";
 
 export interface GarageBackOptions {
   group: THREE.Group;
@@ -25,7 +26,7 @@ export interface GarageBackOptions {
   mats: { dark: THREE.Material; steel: THREE.Material; white: THREE.Material; team: THREE.Material; light: THREE.Material; handle: THREE.Material };
   doorway: { x: number; w: number; h: number };
   areaLights: boolean;
-  screen: (seed: number, kind: "telemetry" | "timing" | "map") => THREE.CanvasTexture;
+  screen: (kind: ScreenKind, title: string, owner: string) => THREE.CanvasTexture;
   accent: string;
 }
 
@@ -189,7 +190,7 @@ export function buildGarageBack(o: GarageBackOptions): void {
   box(0.7, 0.9, 1.6, mats.white, engX0 + 0.4, 0.45, back - 1.3);
   box(0.72, 0.04, 1.62, mats.dark, engX0 + 0.4, 0.92, back - 1.3);
   if (canDraw) {
-    const t = keep(o.screen(77, "telemetry"));
+    const t = o.screen("engine", "Power unit · dyno run", "Power unit engineer");
     box(0.04, 0.42, 0.66, mats.dark, engX0 + 0.12, 1.3, back - 1.3);
     plane(0.6, 0.36, keep(new THREE.MeshBasicMaterial({ map: t, toneMapped: false })), engX0 + 0.145, 1.3, back - 1.3, Math.PI / 2);
   }
@@ -201,11 +202,18 @@ export function buildGarageBack(o: GarageBackOptions): void {
   box(0.05, 0.72, 0.6, mats.steel, dataX0 + 0.2, 0.37, back - 0.5);
   box(0.05, 0.72, 0.6, mats.steel, dataX1 - 0.2, 0.37, back - 0.5);
   if (canDraw) {
-    const kinds: ("telemetry" | "timing" | "map")[] = ["timing", "telemetry", "map", "telemetry", "telemetry", "timing"];
+    const kinds: [ScreenKind, string, string][] = [
+      ["timing", "Live timing", "Data engineer"],
+      ["telemetry", "Telemetry", "Data engineer"],
+      ["map", "Track", "Data engineer"],
+      ["umbilical", "Car 01 · umbilical", "Systems engineer"],
+      ["terminal", "Data jobs", "Data engineer"],
+      ["sectors", "Sectors", "Data engineer"],
+    ];
     for (let i = 0; i < 6; i++) {
       const x = dataX0 + 0.45 + (i % 3) * 0.78, y = 1.25 + Math.floor(i / 3) * 0.48;
       box(0.74, 0.44, 0.04, mats.dark, x, y, back - 0.05);
-      plane(0.68, 0.38, keep(new THREE.MeshBasicMaterial({ map: keep(o.screen(130 + i * 9, kinds[i])), toneMapped: false })), x, y, back - 0.075, Math.PI);
+      plane(0.68, 0.38, keep(new THREE.MeshBasicMaterial({ map: o.screen(...kinds[i]), toneMapped: false })), x, y, back - 0.075, Math.PI);
       void 0;
     }
   }
@@ -282,7 +290,7 @@ export function buildViewingArea(o: { group: THREE.Group; D: number; x: number; 
   box(0.05, 1.5, 0.05, mats.steel, o.x + 1.1, 0.75, back + 0.5);
   box(0.62, 0.38, 0.05, mats.dark, o.x + 1.1, 1.55, back + 0.5);
   if (typeof document !== "undefined") {
-    const t = keep(o.screen(211, "timing"));
+    const t = o.screen("timing", "Guests' timing", "Guests");
     const s = add(new THREE.PlaneGeometry(0.56, 0.32), keep(new THREE.MeshBasicMaterial({ map: t, toneMapped: false })), o.x + 1.1, 1.55, back + 0.53);
     s.castShadow = false;
   }

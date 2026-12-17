@@ -80,6 +80,8 @@ export function Paddock() {
   const [ctx, setCtx] = useState<PaddockContext | null>(null);
   const [save, setSave] = useState<PaddockSave | null>(null);
   const [active, setActive] = useState<StaffId>("td");
+  /** The interface opened over the live garage (from one of the engineers there) */
+  const [consoleOpen, setConsoleOpen] = useState(false);
   const [memos, setMemos] = useState<Partial<Record<StaffId, MemoView>>>({});
   const [ask, setAsk] = useState("");
   const toasts = useToasts(3800);
@@ -344,67 +346,9 @@ export function Paddock() {
   const staff = STAFF[active];
   const trustTone = save.reputation >= 60 ? "good" : save.reputation >= 40 ? "warn" : "bad";
 
-  return (
-    <div className="lc-menu-screen lc-ui-zoom fixed inset-0 flex flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges] bg-lc-void pt-[max(1.5rem,env(safe-area-inset-top))] pr-[max(1.25rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1.25rem,env(safe-area-inset-left))] text-lc-chalk sm:pr-[max(2.5rem,env(safe-area-inset-right))] sm:pl-[max(2.5rem,env(safe-area-inset-left))]">
-      <style>{PADDOCK_CSS}</style>
-      <div className="mx-auto flex w-full max-w-[1280px] flex-1 flex-col gap-5">
-        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-lc-line pb-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <Button size="sm" variant="ghost" icon={<Icon name="back" />} href="/play">
-              Overline
-            </Button>
-            <h1 className="lc-h1 m-0">The Paddock</h1>
-            {ctx.demo && (
-              <Badge tone="warn" size="md">
-                Demo season
-              </Badge>
-            )}
-          </div>
-          <div className="flex min-w-0 flex-col items-end gap-1 text-right">
-            <span className="lc-h3">{ctx.team}</span>
-            <span className="lc-hint">
-              {ctx.series} · Round {Math.min(ctx.season.round, ctx.season.of)} of {ctx.season.of}
-            </span>
-          </div>
-        </header>
-
-        {garageData && <GarageView data={garageData} onPerson={(id) => setActive(id as StaffId)} practice={practice} onPracticeDone={() => setPractising(false)} />}
-        {world &&
-          (() => {
-            const me = world.teams.find((t) => t.player);
-            if (!me) return null;
-            return (
-              <PitCrewCard
-                level={me.staff.pitcrew}
-                crew={crewOf(me, world.seed)}
-                drill={(me.drill ?? 0) / DRILL_MAX}
-                runsLeft={Math.max(0, DRILL_RUNS_PER_ROUND - (me.drillRuns ?? 0))}
-                hireCostK={me.staff.pitcrew >= 5 ? null : STAFF_HIRE_K(me.staff.pitcrew)}
-                practice={me.practiceLog ?? []}
-                race={stops}
-                busy={practising}
-                onPractice={runPractice}
-                onHire={() => act((w) => hireStaff(w, "pitcrew"), "Staff")}
-              />
-            );
-          })()}
-
-        {world && <TeamKitCard teamColour={world.teams.find((t) => t.player)?.colour ?? "#ccff00"} teamName={ctx.team} />}
-
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label="Championship" value={`P${ctx.championship.position}`} sub={`${ctx.championship.points} pts · top ${ctx.championship.promotionTop} promoted`} />
-          <Stat label="Budget" value={fmtK(save.budgetK)} sub={`${save.ledger.length} entries in the ledger`} />
-          <Card className="justify-center">
-            <span className="pd-label">Stewards' trust</span>
-            <Meter label="Trust" value={save.reputation / 100} tone={trustTone} detail={`${save.reputation}/100`} labelClassName="sr-only w-0" />
-          </Card>
-          {ctx.nextRound ? (
-            <Stat label="Next round" value={ctx.nextRound.circuit} sub={`${ctx.nextRound.laps} laps · ${ctx.nextRound.stopsRequired} stop${ctx.nextRound.stopsRequired === 1 ? "" : "s"}`} />
-          ) : (
-            <Stat label="Next round" value="Season over" />
-          )}
-        </div>
-
+  // the Paddock's interface: the staff, the memo window the staff write into, the car and the race weekend. It shows
+  // here on the page, or over the live garage when opened from the garage (a click on one of the engineers)
+  const iface = (
         <div className="grid min-h-0 flex-1 gap-5 lg:grid-cols-[260px_minmax(0,1fr)_300px]">
           <Card title="Your staff" bodyClassName="gap-2">
             {staffList.map((id) => {
@@ -558,6 +502,84 @@ export function Paddock() {
             </Card>
           </div>
         </div>
+  );
+
+  return (
+    <div className="lc-menu-screen lc-ui-zoom fixed inset-0 flex flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges] bg-lc-void pt-[max(1.5rem,env(safe-area-inset-top))] pr-[max(1.25rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1.25rem,env(safe-area-inset-left))] text-lc-chalk sm:pr-[max(2.5rem,env(safe-area-inset-right))] sm:pl-[max(2.5rem,env(safe-area-inset-left))]">
+      <style>{PADDOCK_CSS}</style>
+      <div className="mx-auto flex w-full max-w-[1280px] flex-1 flex-col gap-5">
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-lc-line pb-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <Button size="sm" variant="ghost" icon={<Icon name="back" />} href="/play">
+              Overline
+            </Button>
+            <h1 className="lc-h1 m-0">The Paddock</h1>
+            {ctx.demo && (
+              <Badge tone="warn" size="md">
+                Demo season
+              </Badge>
+            )}
+          </div>
+          <div className="flex min-w-0 flex-col items-end gap-1 text-right">
+            <span className="lc-h3">{ctx.team}</span>
+            <span className="lc-hint">
+              {ctx.series} · Round {Math.min(ctx.season.round, ctx.season.of)} of {ctx.season.of}
+            </span>
+          </div>
+        </header>
+
+        {garageData && (
+          <GarageView
+            data={garageData}
+            onPerson={(id) => {
+              setActive(id as StaffId);
+              setConsoleOpen(true);
+            }}
+            practice={practice}
+            onPracticeDone={() => setPractising(false)}
+            consoleOpen={consoleOpen}
+            onConsole={setConsoleOpen}
+            console={iface}
+            consoleTitle={`${staff.name} · ${staff.role}`}
+          />
+        )}
+        {world &&
+          (() => {
+            const me = world.teams.find((t) => t.player);
+            if (!me) return null;
+            return (
+              <PitCrewCard
+                level={me.staff.pitcrew}
+                crew={crewOf(me, world.seed)}
+                drill={(me.drill ?? 0) / DRILL_MAX}
+                runsLeft={Math.max(0, DRILL_RUNS_PER_ROUND - (me.drillRuns ?? 0))}
+                hireCostK={me.staff.pitcrew >= 5 ? null : STAFF_HIRE_K(me.staff.pitcrew)}
+                practice={me.practiceLog ?? []}
+                race={stops}
+                busy={practising}
+                onPractice={runPractice}
+                onHire={() => act((w) => hireStaff(w, "pitcrew"), "Staff")}
+              />
+            );
+          })()}
+
+        {world && <TeamKitCard teamColour={world.teams.find((t) => t.player)?.colour ?? "#ccff00"} teamName={ctx.team} />}
+
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="Championship" value={`P${ctx.championship.position}`} sub={`${ctx.championship.points} pts · top ${ctx.championship.promotionTop} promoted`} />
+          <Stat label="Budget" value={fmtK(save.budgetK)} sub={`${save.ledger.length} entries in the ledger`} />
+          <Card className="justify-center">
+            <span className="pd-label">Stewards' trust</span>
+            <Meter label="Trust" value={save.reputation / 100} tone={trustTone} detail={`${save.reputation}/100`} labelClassName="sr-only w-0" />
+          </Card>
+          {ctx.nextRound ? (
+            <Stat label="Next round" value={ctx.nextRound.circuit} sub={`${ctx.nextRound.laps} laps · ${ctx.nextRound.stopsRequired} stop${ctx.nextRound.stopsRequired === 1 ? "" : "s"}`} />
+          ) : (
+            <Stat label="Next round" value="Season over" />
+          )}
+        </div>
+
+        {!consoleOpen && iface}
 
         {world && <TechPanel world={world} budgetK={save.budgetK} actions={techActions} tests={tests} demo={ctx.demo} />}
 

@@ -22,6 +22,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { createTeamGarage, GARAGE_D, GARAGE_W, type TeamGarage } from "./team-garage";
 import { backWalk } from "./garage-back";
+import { drawScreen, type ScreenSpec } from "./garage-screens";
 import { addHeadset, loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import { withBasePath } from "@/lib/base-path";
 import { attention, copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
@@ -77,6 +78,8 @@ export interface GarageCallbacks {
   onPerson?: (staffId: string) => void;
   /** The camera arrived at a station */
   onStation?: (stationId: string) => void;
+  /** A click on a screen (its id in the room's live screens) */
+  onScreen?: (screenId: string) => void;
 }
 
 const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -171,6 +174,8 @@ export class GarageScene {
   private readonly camAt = new THREE.Vector3();
   private fly: { fromP: THREE.Vector3; fromA: THREE.Vector3; toP: THREE.Vector3; toA: THREE.Vector3; t: number; id: string } | null = null;
   private arrived: { id: string; at: number } | null = null;
+  /** Off while the Paddock's interface is over the garage: the keys are the interface's */
+  input = true;
   private walking = false;
   private yaw = 0;
   private pitch = 0;
@@ -307,102 +312,16 @@ export class GarageScene {
     }
   }
 
-  /** The live screens: the championship on the big screen, the car's parts and the budget on the engineers' monitors */
+  /** The screens: every one redrawn with the Paddock's facts (they keep moving in the frame) */
   private drawScreens(): void {
-    const d = this.data;
-    const [big, ...mons] = this.garage.screens;
-    const ctxOf = (t: THREE.CanvasTexture) => (t.image as HTMLCanvasElement).getContext("2d")!;
-    if (big) {
-      const g = ctxOf(big);
-      const c = big.image as HTMLCanvasElement;
-      g.fillStyle = "#0b0e14";
-      g.fillRect(0, 0, c.width, c.height);
-      g.fillStyle = d.colour;
-      g.fillRect(0, 0, c.width, 22);
-      g.fillStyle = "#0b0e14";
-      g.font = "bold 13px Inter, Arial, sans-serif";
-      g.fillText(`CHAMPIONSHIP${d.nextRound ? ` · NEXT: ${d.nextRound.toUpperCase()}` : ""}`, 8, 16);
-      d.standings.slice(0, 11).forEach((r, i) => {
-        const y = 30 + i * 26;
-        g.fillStyle = r.player ? d.colour : i % 2 ? "#141924" : "#10141d";
-        g.fillRect(6, y, c.width - 12, 24);
-        g.fillStyle = r.player ? "#0b0e14" : r.colour;
-        g.fillRect(8, y + 3, 5, 18);
-        g.fillStyle = r.player ? "#0b0e14" : "#e6e9ef";
-        g.font = "bold 14px Inter, Arial, sans-serif";
-        g.fillText(`${i + 1}`, 20, y + 17);
-        g.fillText(r.name.slice(0, 26), 48, y + 17);
-        g.textAlign = "right";
-        g.fillText(`${r.points}`, c.width - 14, y + 17);
-        g.textAlign = "left";
-      });
-      big.needsUpdate = true;
-    }
-    // the second monitor: the parts on the car; the fourth: the budget
-    const parts = mons[1];
-    if (parts) {
-      const g = ctxOf(parts);
-      const c = parts.image as HTMLCanvasElement;
-      g.fillStyle = "#0b0e14";
-      g.fillRect(0, 0, c.width, c.height);
-      g.fillStyle = d.colour;
-      g.fillRect(0, 0, c.width, 18);
-      g.fillStyle = "#0b0e14";
-      g.font = "bold 12px Inter, Arial, sans-serif";
-      g.fillText("ON THE CAR", 8, 13);
-      g.fillStyle = "#e6e9ef";
-      g.font = "bold 15px Inter, Arial, sans-serif";
-      (d.parts.length ? d.parts : ["Baseline package"]).slice(0, 9).forEach((p, i) => g.fillText(`· ${p}`, 12, 46 + i * 28));
-      parts.needsUpdate = true;
-    }
-    // the first monitor: the pit crew, its stops in races and in practice
-    const crewMon = mons[0];
-    if (crewMon && d.crew) {
-      const g = ctxOf(crewMon);
-      const c = crewMon.image as HTMLCanvasElement;
-      g.fillStyle = "#0b0e14";
-      g.fillRect(0, 0, c.width, c.height);
-      g.fillStyle = d.colour;
-      g.fillRect(0, 0, c.width, 18);
-      g.fillStyle = "#0b0e14";
-      g.font = "bold 12px Inter, Arial, sans-serif";
-      g.fillText(`PIT CREW · LEVEL ${d.crew.level} · DRILL ${Math.round(d.crew.drill * 100)}%`, 8, 13);
-      g.font = "bold 13px Inter, Arial, sans-serif";
-      const rows = [
-        ...d.crew.race.slice(0, 4).map((r) => ({ tag: `RACE L${r.lap}`, s: r.stationaryS, bad: !!r.error })),
-        ...d.crew.practice.slice(0, 4).map((r) => ({ tag: "PRACTICE", s: r.totalS, bad: !!r.error })),
-      ];
-      if (!rows.length) {
-        g.fillStyle = "#8a93a3";
-        g.fillText("No stops yet", 12, 46);
-      }
-      rows.slice(0, 7).forEach((r, i) => {
-        const y = 40 + i * 22;
-        g.fillStyle = "#8a93a3";
-        g.fillText(r.tag, 12, y);
-        g.fillStyle = r.bad ? "#ff5a4f" : "#e6e9ef";
-        g.textAlign = "right";
-        g.fillText(`${r.s.toFixed(2)} s`, c.width - 12, y);
-        g.textAlign = "left";
-      });
-      crewMon.needsUpdate = true;
-    }
-    const money = mons[3];
-    if (money) {
-      const g = ctxOf(money);
-      const c = money.image as HTMLCanvasElement;
-      g.fillStyle = "#0b0e14";
-      g.fillRect(0, 0, c.width, c.height);
-      g.fillStyle = d.colour;
-      g.fillRect(0, 0, c.width, 18);
-      g.fillStyle = "#0b0e14";
-      g.font = "bold 12px Inter, Arial, sans-serif";
-      g.fillText("BUDGET", 8, 13);
-      g.fillStyle = "#e6e9ef";
-      g.font = "bold 64px Inter, Arial, sans-serif";
-      g.fillText(`${Math.round(d.budgetK).toLocaleString()}k`, 18, 140);
-      money.needsUpdate = true;
-    }
+    this.garage.live.drawAll(this.time, this.data);
+  }
+
+  /** A screen, to watch full size: its spec, and a drawer at any size, at the garage's own time */
+  screen(id: string): { spec: ScreenSpec; draw: (g: CanvasRenderingContext2D, w: number, h: number) => void } | null {
+    const sl = this.garage.live.byId(id);
+    if (!sl) return null;
+    return { spec: sl.spec, draw: (g, w, h) => drawScreen(sl.spec, g, w, h, this.time, this.data) };
   }
 
   // ── A practice stop ──
@@ -552,6 +471,7 @@ export class GarageScene {
     };
     const kd = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest?.("input, textarea, [contenteditable]")) return;
+      if (!this.input) return;
       const k = e.key.toLowerCase();
       if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "shift"].includes(k)) {
         if (!this.running) return;
@@ -587,7 +507,12 @@ export class GarageScene {
       this.cb.onPerson?.(staff);
       const s = GARAGE_STATIONS.find((x) => x.staff === staff);
       if (s) this.goTo(s.id);
+      return;
     }
+    // a screen: the nearest thing under the pointer, if it is one
+    const any = this.ray.intersectObjects(this.garage.group.children, true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
+    const sid = any?.object.userData.screen as string | undefined;
+    if (sid) this.cb.onScreen?.(sid);
   }
 
   // ── The frame ──
@@ -704,6 +629,7 @@ export class GarageScene {
     }
     this.stepPractice(dt);
     this.garage.update(this.time);
+    this.garage.live.update(dt, this.time, this.data);
     this.composer.render(dt);
   }
 
