@@ -52,6 +52,8 @@ export interface GarageRigOptions {
 export interface GarageRig {
   /** The driver's monitor, to draw on */
   readonly driverScreen: THREE.CanvasTexture | null;
+  /** Where each air line's coupling hangs (the room's frame), front left, front right, rear left, rear right */
+  readonly airDrops: THREE.Vector3[];
   /** The viewing area's floor (x0, x1, z0, z1), for the walking camera */
   readonly viewing: { x0: number; x1: number; z0: number; z1: number } | null;
   update(timeS: number): void;
@@ -172,6 +174,7 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
     [-1.05, carSpot.z - 1.35],
     [1.05, carSpot.z - 1.35],
   ];
+  const airDrops: THREE.Vector3[] = [];
   for (const [wx, wz] of wheels) {
     const pts: THREE.Vector3[] = [];
     const top = gy - 0.2, bottom = 2.0 + (wz > carSpot.z ? 0.15 : 0);
@@ -184,9 +187,11 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
     }
     tube(pts, 0.011, air, turns * 24, 6);
     box(0.03, 0.12, 0.03, mats.handle, wx, bottom - 0.06, wz);
+    airDrops.push(new THREE.Vector3(wx, bottom - 0.12, wz));
   }
 
   let fans: THREE.Object3D[] = [];
+  let linkLed: THREE.Mesh | null = null;
   let driverScreen: THREE.CanvasTexture | null = null;
   if (o.carIn && !lite) {
     // ── The umbilical: from the gantry down into the car's left sidepod, a team-colour plug ──
@@ -197,6 +202,10 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
       cable
     );
     box(0.1, 0.08, 0.08, mats.team, 0.6, 0.72, uz - 0.15);
+    // the plug's link light: green, flickering with the data
+    linkLed = new THREE.Mesh(keep(new THREE.SphereGeometry(0.012, 8, 6)), keep(new THREE.MeshBasicMaterial({ color: 0x5cff7a, toneMapped: false })));
+    linkLed.position.set(0.6, 0.77, uz - 0.11);
+    group.add(linkLed);
     // ── The extraction duct: ribbed, from the gantry down behind the gearbox ──
     const dz = carSpot.z - 2.55;
     const ductPts = [new THREE.Vector3(0, gy - 0.05, dz + 0.4), new THREE.Vector3(0.05, gy - 1.0, dz + 0.1), new THREE.Vector3(0, 1.1, dz - 0.15), new THREE.Vector3(0, 0.62, dz + 0.05)];
@@ -334,9 +343,11 @@ export function buildGarageRig(o: GarageRigOptions): GarageRig {
 
   return {
     driverScreen,
+    airDrops,
     viewing,
     update(timeS) {
       for (const f of fans) f.rotation.z = timeS * 28;
+      if (linkLed) linkLed.visible = Math.sin(timeS * 23) + Math.sin(timeS * 7.3) > -0.6;
     },
   };
 }

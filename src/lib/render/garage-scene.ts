@@ -22,7 +22,8 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { createTeamGarage, GARAGE_D, GARAGE_W, type TeamGarage } from "./team-garage";
 import { backWalk } from "./garage-back";
-import { drawScreen, type ScreenSpec } from "./garage-screens";
+import { drawScreen, ScreenRegistry, type ScreenKind, type ScreenSpec } from "./garage-screens";
+import { carBlankets, fuelRig, heldGun, heldTablet, heldTyre, type Holder, type Tool } from "./garage-tools";
 import { addHeadset, loadPersonModel, makePerson, teamClothes, type PersonRig } from "./crew-people";
 import { withBasePath } from "@/lib/base-path";
 import { attention, copyPose, groundedHipH, mixPose, STAND, type Pose } from "./pit-crew-rig";
@@ -130,23 +131,27 @@ interface Cast {
   skin: number;
   staff?: string;
   lying?: boolean;
+  /** What they hold: a wheel gun on the air line at a wheel (FL, FR, RL, RR), the tablet, a tyre, the fuel nozzle */
+  tool?: { kind: "gun"; drop: number } | { kind: "tablet" } | { kind: "tyre" } | { kind: "fuel" };
 }
 
 function cast(carZ: number): Cast[] {
   return [
     // the Paddock's own: the technical director at the car's side with a tablet, the strategist at the screens,
     // the regulations specialist at her desk
-    { model: "staff-f", at: v3(-1.75, 0, carZ + 0.4), yaw: Math.PI / 2 - 0.25, a: { lArm: 0.75, lElbow: 1.45, rArm: 0.65, rElbow: 1.5, nod: 0.35 }, b: { lArm: 0.7, lElbow: 1.4, rArm: 0.9, rElbow: 1.1, nod: 0.2, twist: 0.15 }, period: 6.5, grip: 0.7, skin: 2, staff: "td" },
+    { model: "staff-f", at: v3(-1.75, 0, carZ + 0.4), yaw: Math.PI / 2 - 0.25, a: { lArm: 0.75, lElbow: 1.45, rArm: 0.65, rElbow: 1.5, nod: 0.35 }, b: { lArm: 0.7, lElbow: 1.4, rArm: 0.9, rElbow: 1.1, nod: 0.2, twist: 0.15 }, period: 6.5, grip: 0.7, skin: 2, staff: "td", tool: { kind: "tablet" } },
     { model: "staff-m", at: v3(-GARAGE_W / 2 + 1.6, 0, 0.6), yaw: -Math.PI / 2 + 0.25, a: { rArm: 0.55, rElbow: 1.35, lArm: 0.5, lElbow: 1.3, nod: 0.1 }, b: { rArm: 1.1, rElbow: 0.4, lArm: 0.4, lElbow: 1.3, nod: 0.05, twist: -0.15 }, period: 7.5, grip: 0.4, skin: 0, staff: "strategist" },
     { model: "staff-f", at: v3(-GARAGE_W / 2 + 1.55, 0, -4.4), yaw: -Math.PI / 2 - 0.1, a: { lArm: 0.75, lElbow: 0.5, rArm: 0.7, rElbow: 0.55, nod: 0.35, lean: 0.25 }, b: { lArm: 0.8, lElbow: 0.45, rArm: 0.9, rElbow: 0.3, nod: 0.3, lean: 0.28 }, period: 3.2, grip: 0.3, skin: 1, staff: "loophole" },
     // the mechanics: at the front-left wheel hub, under the nose, at the rear, at the gearbox side, the chief
-    { model: "mech-a", at: v3(-1.3, 0, carZ + 1.95), yaw: Math.PI / 2, a: { lHip: 0.9, lKnee: 1.35, rHip: 0.45, rKnee: 1.1, lean: 0.6, lArm: 1.2, rArm: 1.3, lElbow: 0.4, rElbow: 0.3 }, b: { lHip: 0.9, lKnee: 1.35, rHip: 0.45, rKnee: 1.1, lean: 0.55, lArm: 1.25, rArm: 1.0, lElbow: 0.45, rElbow: 0.9 }, period: 1.6, grip: 1, skin: 1 },
-    { model: "mech-a", at: v3(1.35, 0, carZ - 1.1), yaw: -Math.PI / 2, a: { lHip: 0.9, lKnee: 1.6, rHip: 0.7, rKnee: 1.5, lean: 0.75, lArm: 1.3, rArm: 1.2, lElbow: 0.4, rElbow: 0.5, nod: 0.3 }, b: { lHip: 0.9, lKnee: 1.6, rHip: 0.7, rKnee: 1.5, lean: 0.8, lArm: 1.1, rArm: 1.45, lElbow: 0.7, rElbow: 0.2, nod: 0.35 }, period: 2.2, grip: 1, skin: 3 },
+    { model: "mech-a", at: v3(-1.3, 0, carZ + 1.95), yaw: Math.PI / 2, a: { lHip: 0.9, lKnee: 1.35, rHip: 0.45, rKnee: 1.1, lean: 0.6, lArm: 1.2, rArm: 1.3, lElbow: 0.4, rElbow: 0.3 }, b: { lHip: 0.9, lKnee: 1.35, rHip: 0.45, rKnee: 1.1, lean: 0.55, lArm: 1.25, rArm: 1.0, lElbow: 0.45, rElbow: 0.9 }, period: 1.6, grip: 1, skin: 1, tool: { kind: "gun", drop: 0 } },
+    { model: "mech-a", at: v3(1.35, 0, carZ - 1.1), yaw: -Math.PI / 2, a: { lHip: 0.9, lKnee: 1.6, rHip: 0.7, rKnee: 1.5, lean: 0.75, lArm: 1.3, rArm: 1.2, lElbow: 0.4, rElbow: 0.5, nod: 0.3 }, b: { lHip: 0.9, lKnee: 1.6, rHip: 0.7, rKnee: 1.5, lean: 0.8, lArm: 1.1, rArm: 1.45, lElbow: 0.7, rElbow: 0.2, nod: 0.35 }, period: 2.2, grip: 1, skin: 3, tool: { kind: "gun", drop: 3 } },
     { model: "mech-a", at: v3(1.85, 0, carZ + 0.9), yaw: -Math.PI / 2 - 0.4, a: { lArm: 1.1, rArm: 1.1, lElbow: 0.6, rElbow: 0.6, lean: 0.4, lHip: 0.3, lKnee: 0.4 }, b: { lArm: 1.0, rArm: 1.3, lElbow: 0.7, rElbow: 0.35, lean: 0.45, lHip: 0.3, lKnee: 0.4 }, period: 2.6, grip: 1, skin: 2 },
     { model: "mech-a", at: v3(2.9, 0, carZ + 3.2), yaw: -2.6, a: { lArm: 0.1, rArm: 0.1, lElbow: 0.2, rElbow: 0.2 }, b: { lArm: 0.15, rArm: 0.6, lElbow: 0.2, rElbow: 1.5, nod: 0.15 }, period: 9, grip: 0.3, skin: 0 },
     { model: "mech-a", at: v3(-1.85, 0.13, carZ + 1.55), yaw: -Math.PI / 2 - 0.12, a: { lHip: 0.5, lKnee: 1.0, rHip: 0.15, rKnee: 0.4, lArm: 2.6, rArm: 2.2, lElbow: 0.6, rElbow: 0.9, nod: 0.3 }, b: { lHip: 0.5, lKnee: 1.0, rHip: 0.15, rKnee: 0.4, lArm: 2.4, rArm: 2.45, lElbow: 0.8, rElbow: 0.5, nod: 0.3 }, period: 1.9, grip: 0.9, skin: 1, lying: true },
     // a crew member at the tyre racks with a tyre
-    { model: "crew-b", at: v3(GARAGE_W / 2 - 1.7, 0, -GARAGE_D / 2 + 2.6), yaw: Math.PI / 2 + 0.3, a: { lArm: 0.6, rArm: 0.6, lElbow: 1.0, rElbow: 1.0, lOut: 0.25, rOut: 0.25 }, b: { lArm: 0.7, rArm: 0.7, lElbow: 0.9, rElbow: 0.9, lOut: 0.25, rOut: 0.25, lean: 0.1 }, period: 4, grip: 1, skin: 1 },
+    { model: "crew-b", at: v3(GARAGE_W / 2 - 1.7, 0, -GARAGE_D / 2 + 2.6), yaw: Math.PI / 2 + 0.3, a: { lArm: 0.6, rArm: 0.6, lElbow: 1.0, rElbow: 1.0, lOut: 0.25, rOut: 0.25 }, b: { lArm: 0.7, rArm: 0.7, lElbow: 0.9, rElbow: 0.9, lOut: 0.25, rOut: 0.25, lean: 0.1 }, period: 4, grip: 1, skin: 1, tool: { kind: "tyre" } },
+    // the fuel technician at the rig, the nozzle in hand toward the car's filler
+    { model: "mech-a", at: v3(-1.95, 0, carZ - 1.35), yaw: Math.PI / 2, a: { rArm: 1.15, rElbow: 0.55, lArm: 0.9, lElbow: 0.9, lean: 0.2, nod: 0.25 }, b: { rArm: 1.2, rElbow: 0.5, lArm: 0.85, lElbow: 0.95, lean: 0.22, nod: 0.3 }, period: 5.5, grip: 1, skin: 3, tool: { kind: "fuel" } },
   ];
 }
 
@@ -174,6 +179,9 @@ export class GarageScene {
   private readonly camAt = new THREE.Vector3();
   private fly: { fromP: THREE.Vector3; fromA: THREE.Vector3; toP: THREE.Vector3; toA: THREE.Vector3; t: number; id: string } | null = null;
   private arrived: { id: string; at: number } | null = null;
+  /** The kit in the technicians' hands and on the car (garage-tools.ts) */
+  private tools: Tool[] = [];
+  private practising = false;
   /** Off while the Paddock's interface is over the garage: the keys are the interface's */
   input = true;
   private walking = false;
@@ -269,6 +277,17 @@ export class GarageScene {
       }
       this.scene.add(car);
       this.car = car;
+      // blankets on the three wheels on the car (the fourth is off, its hub being worked on)
+      car.updateMatrixWorld(true);
+      const wheels: THREE.Object3D[] = [];
+      car.traverse((o) => {
+        if (/^WHEEL_(RF|LR|RR|LB|RB)$/.test(o.name)) wheels.push(o);
+      });
+      if (wheels.length) {
+        const stripe = new THREE.MeshStandardMaterial({ color: 0xf3c41b, roughness: 0.7, side: THREE.DoubleSide });
+        const ctl = this.garage.blanketController.clone().applyMatrix4(this.garage.group.matrixWorld);
+        this.tools.push(carBlankets(this.scene, wheels, this.garage.blanket, stripe, ctl, () => !this.practising));
+      }
     } catch {
       /* the garage stands without the car */
     }
@@ -306,9 +325,38 @@ export class GarageScene {
           pick,
           lying: c.lying,
         });
+        if (c.tool) this.equip(c.tool, { object, rig });
       } catch {
         /* a person who cannot be loaded is left out */
       }
+    }
+  }
+
+  /** A live screen made after the room (a tablet's, a meter's): drawn with the rest, a click opens it */
+  private liveScreen(kind: ScreenKind, title: string, owner: string): { tex: THREE.CanvasTexture; id: string } {
+    const reg = new ScreenRegistry();
+    const tex = reg.make(kind, title, owner);
+    const slot = reg.slots[0];
+    slot.spec.id = `${kind}-x${this.garage.live.slots.length}`;
+    this.garage.live.slots.push(slot);
+    return { tex, id: slot.spec.id };
+  }
+
+  /** Puts a cast member's kit in their hands */
+  private equip(tool: NonNullable<Cast["tool"]>, h: Holder): void {
+    const g = this.garage;
+    if (tool.kind === "gun") {
+      const d = g.airDrops[tool.drop];
+      if (d) this.tools.push(heldGun(this.scene, h, d.clone().applyMatrix4(g.group.matrixWorld)));
+    } else if (tool.kind === "tablet") {
+      const s = this.liveScreen("umbilical", "Car 01 · umbilical", "Technical director");
+      this.tools.push(heldTablet(this.scene, h, s.tex, s.id));
+    } else if (tool.kind === "tyre") {
+      this.tools.push(heldTyre(this.scene, h, g.blanket));
+    } else if (tool.kind === "fuel") {
+      const cz = g.carSpot.z;
+      const s = this.liveScreen("fuel", "Fuel rig · meter", "Fuel technician");
+      this.tools.push(fuelRig(this.scene, v3(-2.75, 0, cz - 1.4), 0, h, v3(-0.42, 0.3, cz - 2.0), s.tex, s.id));
     }
   }
 
@@ -341,6 +389,7 @@ export class GarageScene {
       if (this.car) this.car.position.y = 0.349 - 0.26;
       if (this.wheelOff) (this.wheelOff.car.visible = true), (this.wheelOff.spare.visible = false);
       for (const p of this.people) if (!p.staff) p.object.visible = false;
+      this.practising = true;
       this.practiceRun = { crew, plan, t: -1.6, box, done: resolve };
       this.goTo("crew");
     });
@@ -350,6 +399,7 @@ export class GarageScene {
     const r = this.practiceRun;
     if (!r) return;
     this.practiceRun = null;
+    this.practising = false;
     r.crew.dispose();
     if (this.car) this.placeCar(this.car);
     if (this.wheelOff) (this.wheelOff.car.visible = false), (this.wheelOff.spare.visible = true);
@@ -630,11 +680,14 @@ export class GarageScene {
     this.stepPractice(dt);
     this.garage.update(this.time);
     this.garage.live.update(dt, this.time, this.data);
+    for (const t of this.tools) t.update(this.time);
     this.composer.render(dt);
   }
 
   dispose(): void {
     this.endPractice();
+    for (const t of this.tools) t.dispose();
+    this.tools = [];
     this.disposed = true;
     this.stop();
     for (const f of this.cleanup) f();

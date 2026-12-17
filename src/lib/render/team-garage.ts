@@ -56,6 +56,11 @@ export interface TeamGarage {
   /** The opening into the back of the garage, and the guests' viewing area (for the walking camera) */
   readonly doorway: { x: number; w: number; h: number };
   readonly viewing: { x0: number; x1: number; z0: number; z1: number } | null;
+  /** Where each air line's coupling hangs over the car (FL, FR, RL, RR), for a gun held on its line */
+  readonly airDrops: THREE.Vector3[];
+  /** The blankets' material (the kit's) and where their controller stands, for blankets on the car */
+  readonly blanket: THREE.Material;
+  readonly blanketController: THREE.Vector3;
   /** Advance the screens (their traces scroll) */
   update(timeS: number): void;
   dispose(): void;
@@ -528,6 +533,16 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
     }
   }
   box(0.9, 0.05, 3.0, mat.steel, rightX, 1.65, -D / 2 + 2.3);
+  // the blankets' controller at the racks: a box on a post, its screen toward the tyre technician
+  box(0.05, 1.05, 0.05, mat.steel, rightX - 0.42, 0.52, -D / 2 + 2.9);
+  box(0.12, 0.3, 0.42, mat.dark, rightX - 0.42, 1.2, -D / 2 + 2.9);
+  {
+    const ct = screens.make("blankets", "Tyre blankets · controller", "Tyre technician", 512, 320);
+    const cs = new THREE.Mesh(keep(new THREE.PlaneGeometry(0.36, 0.225)), keep(new THREE.MeshBasicMaterial({ map: ct, toneMapped: false })));
+    cs.position.set(rightX - 0.485, 1.22, -D / 2 + 2.9);
+    cs.rotation.y = -Math.PI / 2;
+    group.add(cs);
+  }
   const trolley = box(1.1, 0.95, 0.6, mat.teamGloss, W / 2 - 1.6, 0.55, 1.2, 0.03);
   void trolley;
   for (let k = 0; k < 5; k++) box(0.95, 0.012, 0.02, mat.dark, W / 2 - 1.6, 0.25 + k * 0.15, 1.51);
@@ -578,6 +593,9 @@ export function createTeamGarage(o: TeamGarageOptions): TeamGarage {
     carSpot,
     doorway,
     viewing: rig.viewing,
+    airDrops: rig.airDrops,
+    blanket,
+    blanketController: new THREE.Vector3(rightX - 0.42, 0.05, -D / 2 + 2.9),
     spots: {
       engineer: { p: new THREE.Vector3(-W / 2 + 1.75, 0, -1.6), yaw: Math.PI / 2 + 0.35 },
       engineer2: { p: new THREE.Vector3(-W / 2 + 1.6, 0, 0.6), yaw: -Math.PI / 2 + 2.4 },
